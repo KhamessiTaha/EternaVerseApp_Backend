@@ -56,6 +56,9 @@ function defaults() {
     // Cumulative: it records what the PLAYER learned, so it is summed across
     // devices rather than taken from a winner.
     classify: {},
+    // The Long Directive: completed beat ids. Cumulative and sticky - a beat
+    // stays earned after the universe that earned it dies.
+    directives: [],
     updatedAt: null,
   };
 }
@@ -140,6 +143,7 @@ function normalize(input) {
     asked: arr(input.asked),
     bests,
     classify,
+    directives: arr(input.directives),
     updatedAt: input.updatedAt || null,
   };
 }
@@ -184,6 +188,8 @@ function mergeSelf(current, incoming, now = new Date()) {
     asked: union(a.asked, b.asked),
     bests,
     classify,
+    // Sticky and cumulative: a beat earned on either device is earned.
+    directives: union(a.directives, b.directives),
     // Generous on purpose: rapport is a relationship, and the bias everywhere
     // in this file is "never take something away from the player".
     rapport: Math.max(a.rapport, b.rapport),
