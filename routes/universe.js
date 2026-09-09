@@ -677,11 +677,17 @@ router.post("/:id/discoveries", async (req, res) => {
       const streakMult = Math.min(1.6, Math.max(1, ...raw.map((r) => Number(r?.surveyMult) || 1)));
       // Classify-before-scan bonus: the client reports whether the player
       // correctly called a galaxy's Hubble class from its rendered shape,
-      // clamped the same way to +50%. Verifying it server-side would mean
-      // regenerating procedural world objects here, which is a far larger
-      // change - so this trusts the report and caps what a lie can buy.
-      // Combined ceiling: 1.6 x 1.5 = 2.4.
-      const classifyMult = Math.min(1.5, Math.max(1, ...raw.map((r) => Number(r?.classifyMult) || 1)));
+      // clamped the same way. Verifying it server-side would mean regenerating
+      // procedural world objects here, which is a far larger change - so this
+      // trusts the report and caps what a lie can buy.
+      //
+      // The ceiling is 2.4, not 1.5, because HARD SPECIMENS pay that much: an
+      // edge-on disk is asked even of a certified warden and is worth the extra
+      // (client classifyModel.HARD_MULT). A lie can therefore buy 2.4 rather
+      // than 1.5 - still bounded, and still only on objects the client had to
+      // have actually scanned. Combined ceiling: 1.6 x 2.4 = 3.84.
+      const CLASSIFY_CEILING = 2.4;
+      const classifyMult = Math.min(CLASSIFY_CEILING, Math.max(1, ...raw.map((r) => Number(r?.classifyMult) || 1)));
       const base = accepted.reduce((sum, d) => sum + d.researchValue, 0);
       const earned = Math.round(base * streakMult * classifyMult);
       if (!uni.research) uni.research = {};
