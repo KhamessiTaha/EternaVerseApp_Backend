@@ -111,3 +111,38 @@ test("the timestamp is the one the caller passes, not wall-clock drift", () => {
   const when = new Date("2026-01-01T00:00:00Z");
   assert.equal(buildChronicle(makeUniverse(), when).endedAt, when);
 });
+
+// --- culled civilizations ------------------------------------------------
+// universe.civilizations keeps only the 100 most recent extinct, so a long run
+// was quietly deleting peoples from the player's own history - the same class
+// of bug that reported "anomalies contained: 0".
+
+test("peoples the culler deleted are still counted", () => {
+  const c = buildChronicle({
+    currentState: { age: 2e10 },
+    civilizations: [
+      { id: "a", observed: true },
+      { id: "b", observed: true, extinct: true },
+      { id: "c", rescues: 2 },
+    ],
+    metrics: {
+      civilizationsMetCulled: 47,
+      civilizationsLostCulled: 47,
+      civilizationsRescuedCulled: 5,
+    },
+  });
+  assert.equal(c.civilizationsMet, 2 + 47);
+  assert.equal(c.civilizationsLost, 1 + 47);
+  assert.equal(c.civilizationsRescued, 1 + 5);
+});
+
+test("a universe that never culled reads exactly as before", () => {
+  const c = buildChronicle({
+    currentState: { age: 1e9 },
+    civilizations: [{ id: "a", observed: true, extinct: true }],
+    metrics: {},
+  });
+  assert.equal(c.civilizationsMet, 1);
+  assert.equal(c.civilizationsLost, 1);
+  assert.equal(c.civilizationsRescued, 0);
+});

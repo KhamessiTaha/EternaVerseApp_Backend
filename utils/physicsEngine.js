@@ -826,6 +826,35 @@ class PhysicsEngine {
     return "Unknown Event";
   }
 
+  /**
+   * Add culled civilizations' contribution to the monotonic metrics the
+   * chronicle reads alongside the live array.
+   *
+   * "Met" matches buildChronicle exactly: observed, or moved by anything the
+   * player did. Keep the two definitions in step - they are the same question
+   * asked of two different populations.
+   */
+  _bankCulledCivs(dropped) {
+    if (!dropped || dropped.length === 0) return;
+    const m = this.universe.metrics = this.universe.metrics || {};
+
+    for (const c of dropped) {
+      const met = !!c.observed || (c.relationship || 0) !== 0;
+      if (met) {
+        m.civilizationsMetCulled = (m.civilizationsMetCulled || 0) + 1;
+        // Everything reaching this function is extinct by definition.
+        m.civilizationsLostCulled = (m.civilizationsLostCulled || 0) + 1;
+      }
+      if ((c.rescues || 0) > 0) {
+        m.civilizationsRescuedCulled = (m.civilizationsRescuedCulled || 0) + 1;
+      }
+    }
+
+    if (typeof this.universe.markModified === "function") {
+      this.universe.markModified("metrics");
+    }
+  }
+
   _cullCivilizations() {
     const before = this.universe.civilizations.length;
     
@@ -835,10 +864,20 @@ class PhysicsEngine {
     
     // Keep most recent 100 extinct civilizations for record-keeping
     // (civs that went extinct before extinctionDate was persisted sort last)
-    const recentExtinct = extinctCivs
-      .sort((a, b) => (b.extinctionDate?.getTime?.() ?? 0) - (a.extinctionDate?.getTime?.() ?? 0))
-      .slice(0, 100);
-    
+    const sortedExtinct = extinctCivs
+      .sort((a, b) => (b.extinctionDate?.getTime?.() ?? 0) - (a.extinctionDate?.getTime?.() ?? 0));
+    const recentExtinct = sortedExtinct.slice(0, 100);
+
+    // Bank what the ones about to be DELETED contributed to the player's
+    // record, before they stop existing.
+    //
+    // The chronicle counts peoples met / lost / saved by filtering this array,
+    // so every civ dropped here silently subtracted from the player's history
+    // - the same class of bug that reported "anomalies contained: 0". Doing it
+    // at the cull site is what makes it safe: a civ is culled exactly once and
+    // is gone afterwards, so these can never double-count.
+    this._bankCulledCivs(sortedExtinct.slice(100));
+
     this.universe.civilizations = [...activeCivs, ...recentExtinct];
     
     const removed = before - this.universe.civilizations.length;

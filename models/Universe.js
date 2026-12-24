@@ -26,9 +26,13 @@ const AnomalySchema = new Schema({
 const DiscoverySchema = new Schema({
   id: { type: String, required: true, index: true },
   name: { type: String },
-  category: { type: String, enum: ["galaxy", "nebula", "phenomenon", "anomaly"], required: true },
+  // Must cover EVERY category utils/discoveryValidator.js can emit -
+  // tests/discoverySchema.test.js enforces it. `star`/`planet` were missing
+  // for months: the validator accepted them, save() threw, and deep-scale
+  // scans never persisted. `wonder` is The Hunt (utils/wonders.js).
+  category: { type: String, enum: ["galaxy", "nebula", "phenomenon", "anomaly", "star", "planet", "wonder"], required: true },
   objectClass: { type: String, required: true },
-  rarity: { type: String, enum: ["common", "uncommon", "rare", "exceptional"], default: "common" },
+  rarity: { type: String, enum: ["common", "uncommon", "rare", "exceptional", "legendary"], default: "common" },
   researchValue: { type: Number, default: 0, min: 0 },
   location: {
     x: { type: Number, default: 0 },
@@ -177,6 +181,13 @@ const MetricsSchema = new Schema({
   anomalyResolutionRate: { type: Number, default: 0 },
   anomaliesResolved: { type: Number, default: 0 },
   warsBrokered: { type: Number, default: 0 },
+  // Civilizations the culler DELETED, banked before they stopped existing.
+  // universe.civilizations keeps only the 100 most recent extinct, so the
+  // chronicle's met/lost/saved counts would otherwise shrink as a universe
+  // aged. See physicsEngine._bankCulledCivs and utils/chronicle.js.
+  civilizationsMetCulled: { type: Number, default: 0 },
+  civilizationsLostCulled: { type: Number, default: 0 },
+  civilizationsRescuedCulled: { type: Number, default: 0 },
   stabilityScore: { type: Number, default: 1.0 },
   stabilityTrend: { type: Number, default: 0 },
   complexityIndex: { type: Number, default: 0 },

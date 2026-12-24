@@ -1,10 +1,14 @@
 // utils/discoveryValidator.js
 //
 // Pure validation/normalization for POST /:id/discoveries. Takes the raw
-// client batch and the universe (only .discoveries and .anomalies are read)
-// and returns normalized discovery docs with SERVER-computed research values.
-// Duplicates are not errors: retries after a lost ack must be harmless.
+// client batch and the universe (only .discoveries, .anomalies and .seed are
+// read) and returns normalized discovery docs with SERVER-computed research
+// values. Duplicates are not errors: retries after a lost ack must be harmless.
+//
+// Every category emitted here must be allowed by DiscoverySchema in
+// models/Universe.js - tests/discoverySchema.test.js holds the two together.
 const { OBJECT_CLASSES, ANOMALY_SCAN_BASE } = require("./researchValues");
+const { verifyWonderClaim, wonderKind } = require("./wonders");
 
 const OBJ_ID_RE = /^obj:-?\d+:-?\d+:\d+$/;
 
@@ -65,6 +69,22 @@ function prepareDiscoveries(universe, rawList) {
           objectClass: anomaly.type,
           rarity: severityRarity(severity),
           researchValue: ANOMALY_SCAN_BASE * severity,
+        };
+      }
+    } else if (raw.category === "wonder") {
+      // Wonders are VERIFIED, not trusted: the cell is regenerated from this
+      // universe's seed and the claim must name the Wonder really there, at
+      // the place it really is (utils/wonders.js).
+      const w = verifyWonderClaim(universe.seed, raw);
+      if (w) {
+        const kind = wonderKind(w.kind);
+        doc = {
+          id: w.id,
+          name: sanitizeName(raw.name, kind.label),
+          category: "wonder",
+          objectClass: w.kind,
+          rarity: "legendary",
+          researchValue: kind.research,
         };
       }
     } else if (OBJ_ID_RE.test(raw.id)) {

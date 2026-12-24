@@ -700,7 +700,7 @@ router.post("/:id/discoveries", async (req, res) => {
         }
       }
 
-      for (const d of accepted.filter((a) => a.rarity === "rare" || a.rarity === "exceptional")) {
+      for (const d of accepted.filter((a) => a.rarity === "rare" || a.rarity === "exceptional" || a.rarity === "legendary")) {
         recordEvent(uni, {
           type: "discovery",
           description: `Cataloged ${d.name} (${d.objectClass})`,

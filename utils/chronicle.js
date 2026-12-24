@@ -39,6 +39,17 @@ function buildChronicle(universe, endedAt = new Date()) {
   const metLost = met.filter((c) => c.extinct);
   const rescued = civs.filter((c) => (c.rescues || 0) > 0);
 
+  // universe.civilizations is PRUNED: physicsEngine._cullCivilizations keeps
+  // only the 100 most recent extinct ones, so a long run had been quietly
+  // deleting peoples from the player's history - the same class of bug that
+  // reported "anomalies contained: 0". The engine banks each dropped civ's
+  // contribution into metrics before deleting it; the live count plus the
+  // banked count is the whole story.
+  const m = universe.metrics || {};
+  const culledMet = m.civilizationsMetCulled || 0;
+  const culledLost = m.civilizationsLostCulled || 0;
+  const culledRescued = m.civilizationsRescuedCulled || 0;
+
   return {
     endedAt,
     endCondition: universe.endCondition || null,
@@ -52,9 +63,9 @@ function buildChronicle(universe, endedAt = new Date()) {
 
     // Who lived here
     civilizationsCreated: cs.civilizationsCreated || 0,
-    civilizationsMet: met.length,
-    civilizationsLost: metLost.length,
-    civilizationsRescued: rescued.length,
+    civilizationsMet: met.length + culledMet,
+    civilizationsLost: metLost.length + culledLost,
+    civilizationsRescued: rescued.length + culledRescued,
 
     // What ascended - the only thing that was ever meant to outlast the
     // universe it happened in.

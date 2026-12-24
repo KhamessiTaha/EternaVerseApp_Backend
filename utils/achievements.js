@@ -7,6 +7,14 @@
 // the needle (simulate, contact, claim-mission, upgrade, discoveries);
 // cheap and idempotent, so over-calling it is safe.
 
+const { WONDER_IDS } = require("./wonders");
+
+// Distinct Wonder kinds found in this universe. Read from classesDiscovered,
+// not the discoveries array: discoveries evicts its oldest entries past 1000,
+// classesDiscovered never forgets.
+const wonderKindsFound = (u) =>
+  (u.research?.classesDiscovered || []).filter((c) => WONDER_IDS.includes(c)).length;
+
 const CATALOG = [
   // Cosmic milestones - direct mirror of MilestonesSchema
   { id: "genesis", tier: "bronze", title: "Genesis", description: "Witness the formation of the first galaxy.",
@@ -43,6 +51,12 @@ const CATALOG = [
     check: (u) => (u.research?.classesDiscovered || []).length >= 8 },
   { id: "anomaly-hunter", tier: "silver", title: "Anomaly Hunter", description: "Resolve 10 anomalies in a single universe.",
     check: (u) => (u.metrics?.anomaliesResolved || 0) >= 10 },
+
+  // The Hunt
+  { id: "wonder-hunter", tier: "silver", title: "Wonder Hunter", description: "Track down your first Wonder with a Deep Sweep.",
+    check: (u) => wonderKindsFound(u) >= 1 },
+  { id: "seven-wonders", tier: "gold", title: "Seven Wonders", description: "Find seven different kinds of Wonder in a single universe.",
+    check: (u) => wonderKindsFound(u) >= 7 },
 
   // Progression
   { id: "well-equipped", tier: "gold", title: "Well Equipped", description: "Max every ship upgrade track.",
