@@ -29,6 +29,7 @@ const { ensureMissions, claimMission } = require("../utils/missionSystem");
 const { awardAchievements } = require("../utils/achievements");
 const { applyMinorResolution } = require("../utils/minorAnomalies");
 const { claimEventReward } = require("../utils/eventRewards");
+const { recordDailyProgress } = require("../utils/dailySurvey");
 const User = require("../models/User");
 
 router.use(verifyToken);
@@ -54,6 +55,46 @@ async function findOwnedUniverse(req, res, { lean = false, select = null } = {})
   }
 
   return uni;
+}
+
+/**
+ * Count server-accepted events toward the player's Daily Survey and pay any
+ * completed task into THIS universe (mutates uni; the caller saves it).
+ * Returns the client payload, or undefined.
+ *
+ * Non-fatal: a failure here must never cost the player the discovery or
+ * resolution that triggered it.
+ */
+async function countDaily(req, uni, events) {
+  try {
+    const out = await recordDailyProgress(User, req.user.id, uni.seed, events);
+    if (!out) return undefined;
+    if (out.reward > 0) {
+      if (!uni.research) uni.research = {};
+      uni.research.points = (uni.research.points || 0) + out.reward;
+      uni.research.totalEarned = (uni.research.totalEarned || 0) + out.reward;
+      const titles = out.newlyDone.map((i) => out.view.tasks[i].title).join(", ");
+      recordEvent(uni, {
+        type: "mission",
+        description: out.completedNow
+          ? `Daily Survey complete - day ${out.view.streak} streak (+${out.reward} RP)`
+          : `Daily Survey: ${titles} (+${out.reward} RP)`,
+        effects: { daily: out.view.day, reward: out.reward, streak: out.view.streak },
+      });
+      uni.markModified("research");
+      uni.markModified("significantEvents");
+    }
+    return {
+      ...out.view,
+      newlyDone: out.newlyDone,
+      completedNow: out.completedNow,
+      reward: out.reward,
+      bonusPaid: out.bonus,
+    };
+  } catch (err) {
+    console.error("Daily survey update failed (non-fatal):", err.message);
+    return undefined;
+  }
 }
 
 /**
@@ -609,6 +650,8 @@ router.post("/:id/resolve-anomaly", async (req, res) => {
       }
     });
 
+    const daily = await countDaily(req, uni, [{ kind: "containment" }]);
+
     // Mark arrays as modified
     uni.markModified('anomalies');
     uni.markModified('currentState');
@@ -635,7 +678,8 @@ router.post("/:id/resolve-anomaly", async (req, res) => {
       performanceMultiplier: result.performanceMultiplier,
       accuracy: result.accuracy,
       universe: uni,
-      stats
+      stats,
+      daily
     });
   } catch (err) {
     console.error("Resolve anomaly error:", err);
@@ -663,8 +707,12 @@ router.post("/:id/discoveries", async (req, res) => {
       : [];
 
     const { accepted, duplicates, rejected } = prepareDiscoveries(uni, raw);
+    let daily;
 
     if (accepted.length > 0) {
+      // Only NEW, validated discoveries count toward the Daily Survey.
+      daily = await countDaily(req, uni, accepted.map((d) => ({ kind: "discovery", discovery: d })));
+
       uni.discoveries.push(...accepted);
       // Evict oldest past the cap; counters below survive eviction.
       if (uni.discoveries.length > MAX_DISCOVERIES_STORED) {
@@ -724,7 +772,8 @@ router.post("/:id/discoveries", async (req, res) => {
       duplicates,
       rejected,
       research: uni.research,
-      newAchievements
+      newAchievements,
+      daily
     });
   } catch (err) {
     console.error("Discoveries error:", err);
@@ -755,6 +804,8 @@ router.post("/:id/resolve-minor", async (req, res) => {
       return res.status(400).json({ ok: false, error: result.reason, duplicate: !!result.duplicate });
     }
 
+    const daily = await countDaily(req, uni, [{ kind: "containment" }]);
+
     uni.markModified("currentState");
     uni.markModified("research");
     uni.markModified("metrics");
@@ -769,7 +820,8 @@ router.post("/:id/resolve-minor", async (req, res) => {
       reward: result.reward,
       stabilityBoost: result.stabilityBoost,
       newAchievements,
-      universe: uni
+      universe: uni,
+      daily
     });
   } catch (err) {
     console.error("Resolve minor anomaly error:", err);

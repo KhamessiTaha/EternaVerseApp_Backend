@@ -55,6 +55,11 @@ const userSchema = new mongoose.Schema({
   // Account-wide ship loadout (see utils/hullCatalog.js) - cosmetic only,
   // carries across every universe. Validated server-side against the
   // player's unlocked achievements on every write, never trust the client.
+  // The Daily Survey (utils/dailySurvey.js): today's progress + the day
+  // streak. The contract itself is derived from userId + day, never stored.
+  // Mixed because dailySurvey.normalize() owns the shape; `rev` guards
+  // concurrent writes.
+  daily: { type: mongoose.Schema.Types.Mixed, default: null },
   hull: { type: String, default: "interceptor" },
   shipColor: { type: String, default: "#dfa73f" },
 }, { timestamps: true });

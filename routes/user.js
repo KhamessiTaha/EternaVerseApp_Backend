@@ -3,6 +3,7 @@ const verifyToken = require("../middleware/authMiddleware");
 const User = require("../models/User");
 const { unlockedHullIds, validateLoadout } = require("../utils/hullCatalog");
 const { mergeSelf, defaults } = require("../utils/selfSync");
+const { dailyView } = require("../utils/dailySurvey");
 
 const router = express.Router();
 
@@ -23,6 +24,18 @@ router.get("/achievements", verifyToken, async (req, res) => {
     if (!user) return res.status(404).json({ ok: false, error: "User not found" });
 
     res.json({ ok: true, achievements: user.achievements });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Today's Daily Survey: the contract, progress and streak. Read-only - progress
+// is only ever written by the routes that accept discoveries and resolutions.
+router.get("/daily", verifyToken, async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select("daily").lean();
+    if (!user) return res.status(404).json({ ok: false, error: "User not found" });
+    res.json({ ok: true, daily: dailyView(user, req.user.id) });
   } catch (err) {
     res.status(500).json({ ok: false, error: err.message });
   }
