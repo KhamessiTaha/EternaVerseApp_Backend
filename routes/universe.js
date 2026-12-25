@@ -31,6 +31,7 @@ const { applyMinorResolution } = require("../utils/minorAnomalies");
 const { claimEventReward } = require("../utils/eventRewards");
 const { recordDailyProgress } = require("../utils/dailySurvey");
 const { newlyCompletedSets } = require("../utils/wonderSets");
+const { buildEchoes, recordFallen } = require("../utils/echoes");
 const User = require("../models/User");
 
 router.use(verifyToken);
@@ -115,6 +116,35 @@ async function recordRun(userId, universe) {
   } catch (err) {
     if (err?.code !== 11000) console.error("Run record failed (non-fatal):", err.message);
   }
+}
+
+/**
+ * Everything that happens once when a universe ends: its run goes on its
+ * seed's board, and the account remembers it fell (the source of "elegy"
+ * echoes in later universes - utils/echoes.js). Both non-fatal and both
+ * idempotent, so calling this from every path that can end a universe is safe.
+ */
+async function recordUniverseEnd(userId, universe) {
+  await recordRun(userId, universe);
+  try {
+    const user = await User.findById(userId).select("fallen");
+    if (!user) return;
+    const { fallen, added } = recordFallen(user.fallen || [], universe);
+    if (!added) return;
+    user.fallen = fallen;
+    await user.save();
+  } catch (err) {
+    console.error("Fallen record failed (non-fatal):", err.message);
+  }
+}
+
+/**
+ * The echoes this universe should hold, from the account as it is now.
+ * Throws on a database failure - callers decide whether that's fatal.
+ */
+async function accountEchoes(userId, universe) {
+  const account = await User.findById(userId).select("pantheon works fallen").lean();
+  return buildEchoes(universe.seed, account || {}, universe._id);
 }
 
 /**
@@ -277,6 +307,16 @@ router.post("/", async (req, res) => {
     // Every universe starts with a full objective board
     ensureMissions(uni);
 
+    // What the player's earlier universes leave in this one. A failure here
+    // must not cost them the universe: leave it unseeded and the first load
+    // tries again.
+    try {
+      uni.echoes = await accountEchoes(req.user.id, uni);
+      uni.echoesSeeded = true;
+    } catch (err) {
+      console.error("Echo seeding failed (non-fatal):", err.message);
+    }
+
     await uni.save();
 
     console.log(`✅ Created universe: ${uni.name} [${selectedDifficulty}]`);
@@ -293,6 +333,23 @@ router.get("/:id", async (req, res) => {
   try {
     const uni = await findOwnedUniverse(req, res, { lean: true });
     if (!uni) return;
+
+    // Universes made before echoes existed get theirs the first time they
+    // load: the player's past catches up with them. Conditional on still
+    // being unseeded, so two tabs loading at once can't both write.
+    if (!uni.echoesSeeded) {
+      try {
+        const echoes = await accountEchoes(req.user.id, uni);
+        await Universe.updateOne(
+          { _id: uni._id, echoesSeeded: { $ne: true } },
+          { $set: { echoes, echoesSeeded: true } }
+        );
+        uni.echoes = echoes;
+        uni.echoesSeeded = true;
+      } catch (err) {
+        console.error("Echo backfill failed (non-fatal):", err.message);
+      }
+    }
 
     // "While you were away": hand back the PREVIOUS visit anchors for the
     // client's digest, then stamp this visit. Fire-and-forget - the stamp
@@ -476,8 +533,8 @@ router.post("/:id/simulate", async (req, res) => {
       console.log(`🌑 Universe ended: ${uni.endCondition} - ${uni.endReason}`);
       // The chronicle was frozen inside advanceUniverse; this puts it on the
       // board for its seed, so the next person to play this code has someone
-      // to beat.
-      await recordRun(req.user.id, uni);
+      // to beat - and the account remembers it, to echo in the next universe.
+      await recordUniverseEnd(req.user.id, uni);
     }
 
     const newAchievements = await awardAchievements(User, req.user.id, uni);
@@ -559,6 +616,10 @@ router.post("/:id/vessel-lost", async (req, res) => {
     });
 
     await uni.save();
+
+    // The drift can push a fragile universe over the edge. That end counts
+    // exactly like one reached by simulating: board + fallen record.
+    if (uni.status === "ended") await recordUniverseEnd(req.user.id, uni);
 
     return res.json({
       ok: true,
@@ -747,6 +808,9 @@ router.post("/:id/discoveries", async (req, res) => {
       if (!Array.isArray(uni.research.classesDiscovered)) uni.research.classesDiscovered = [];
       const classesBefore = [...uni.research.classesDiscovered];
       for (const d of accepted) {
+        // An echo's kind (ascendant/remnant/elegy) isn't an object class to
+        // collect - it's a memory. Keep it out of the class list.
+        if (d.category === "echo") continue;
         if (!uni.research.classesDiscovered.includes(d.objectClass)) {
           uni.research.classesDiscovered.push(d.objectClass);
         }
@@ -766,10 +830,29 @@ router.post("/:id/discoveries", async (req, res) => {
         });
       }
 
+      // Legacy echoes: each pays once, so it's marked on the universe's own
+      // list (survives discovery eviction). A remnant also hands back half of
+      // what it cost to build - materials for building something here.
+      for (const d of accepted.filter((a) => a.category === "echo")) {
+        const echo = (uni.echoes || []).find((e) => e && e.id === d.id);
+        if (!echo) continue;
+        echo.foundAt = new Date();
+        if (echo.materials) {
+          if (!uni.materials || typeof uni.materials !== "object") uni.materials = {};
+          for (const [m, n] of Object.entries(echo.materials)) {
+            uni.materials[m] = (Number(uni.materials[m]) || 0) + (Number(n) || 0);
+          }
+          uni.markModified("materials");
+        }
+        uni.markModified("echoes");
+      }
+
       for (const d of accepted.filter((a) => a.rarity === "rare" || a.rarity === "exceptional" || a.rarity === "legendary")) {
         recordEvent(uni, {
           type: "discovery",
-          description: `Cataloged ${d.name} (${d.objectClass})`,
+          description: d.category === "echo"
+            ? `Found an echo of a past universe: ${d.name}`
+            : `Cataloged ${d.name} (${d.objectClass})`,
           effects: { discoveryId: d.id, rarity: d.rarity, researchValue: d.researchValue }
         });
       }
@@ -792,7 +875,10 @@ router.post("/:id/discoveries", async (req, res) => {
       research: uni.research,
       newAchievements,
       daily,
-      wonderSets
+      wonderSets,
+      // Echo finds change these two; send them back so the client is exact.
+      echoes: uni.echoes,
+      materials: uni.materials
     });
   } catch (err) {
     console.error("Discoveries error:", err);

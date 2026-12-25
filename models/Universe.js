@@ -30,7 +30,7 @@ const DiscoverySchema = new Schema({
   // tests/discoverySchema.test.js enforces it. `star`/`planet` were missing
   // for months: the validator accepted them, save() threw, and deep-scale
   // scans never persisted. `wonder` is The Hunt (utils/wonders.js).
-  category: { type: String, enum: ["galaxy", "nebula", "phenomenon", "anomaly", "star", "planet", "wonder"], required: true },
+  category: { type: String, enum: ["galaxy", "nebula", "phenomenon", "anomaly", "star", "planet", "wonder", "echo"], required: true },
   objectClass: { type: String, required: true },
   rarity: { type: String, enum: ["common", "uncommon", "rare", "exceptional", "legendary"], default: "common" },
   researchValue: { type: Number, default: 0, min: 0 },
@@ -279,6 +279,13 @@ const UniverseSchema = new Schema({
   // summarises get culled as the simulation runs - a late summary would
   // describe only what survived the culling. Null until the universe ends.
   chronicle: { type: Schema.Types.Mixed, default: null },
+  // Legacy echoes (utils/echoes.js): sites left in THIS universe by the
+  // player's earlier ones - an ascended species, a work, a universe that
+  // ended. Snapshotted from the account once (at creation, or first load for
+  // older universes) because they depend on account state the client can't be
+  // trusted to report; discovery claims are verified against this list.
+  echoes: { type: [Schema.Types.Mixed], default: [] },
+  echoesSeeded: { type: Boolean, default: false },
   // Build-identity doctrine (utils/doctrineCatalog.js); null = stock, no bias.
   doctrine: { type: String, default: null },
   legacies: { type: [LegacySchema], default: [] },

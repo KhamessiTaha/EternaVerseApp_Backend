@@ -16,6 +16,7 @@ const assert = require("node:assert/strict");
 const Universe = require("../models/Universe");
 const { prepareDiscoveries } = require("../utils/discoveryValidator");
 const { wonderForCell } = require("../utils/wonders");
+const { buildEchoes } = require("../utils/echoes");
 
 /** Only the errors on the discoveries array - the rest of the doc is empty on purpose. */
 const discoveryErrors = (accepted) => {
@@ -26,14 +27,19 @@ const discoveryErrors = (accepted) => {
 };
 
 test("every discovery category the validator accepts is one the schema can save", () => {
+  const [echo] = buildEchoes("schema", {
+    fallen: [{ universeId: "old", name: "Before", endCondition: "heat-death", endedAt: new Date() }],
+  }, "now");
   const universe = {
     seed: "schema",
     discoveries: [],
     anomalies: [{ id: "anom_1", type: "supernovaChain", severity: 5 }],
+    echoes: [echo],
   };
   const w = wonderForCell("schema", 0, 0); // the origin cell always holds one
   const raw = [
     { id: w.id, category: "wonder", objectClass: w.kind, location: { x: w.x, y: w.y } },
+    { id: echo.id, category: "echo", objectClass: echo.kind, location: { x: echo.x, y: echo.y } },
     { id: "obj:1:2:0", category: "galaxy", objectClass: "Sb", location: { x: 1, y: 2 } },
     { id: "obj:1:2:1", category: "nebula", objectClass: "nebula", location: { x: 1, y: 2 } },
     { id: "obj:1:2:2", category: "phenomenon", objectClass: "quasar", location: { x: 1, y: 2 } },

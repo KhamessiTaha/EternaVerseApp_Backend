@@ -112,6 +112,35 @@ test("a universe can be created, listed, simulated, surveyed and deleted - and i
   assert.equal(fs.readdirSync(path.join(dataDir, "db", "universes")).filter((f) => f.endsWith(".json")).length, 0);
 });
 
+test("a past universe's work echoes into a new one, and pays once", async () => {
+  const User = require("../models/User");
+  const profile = await call("GET", "/api/user/profile");
+  await User.updateOne({ _id: profile.body._id }, {
+    $set: { works: [{ id: "art_old", kind: "vault", label: "Seed Vault", note: "keep going", universeId: "gone", universeName: "Ember", placedAt: new Date() }] },
+  });
+
+  const created = await call("POST", "/api/universe", { body: { name: "Afterward" } });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.universe._id;
+  const [echo] = created.body.universe.echoes;
+  assert.equal(echo.kind, "remnant");
+  assert.equal(echo.source.note, "keep going");
+
+  const claim = { discoveries: [{ id: echo.id, category: "echo", objectClass: "remnant", location: { x: echo.x, y: echo.y } }] };
+  const found = await call("POST", `/api/universe/${id}/discoveries`, { body: claim });
+  assert.equal(found.status, 200, found.text);
+  assert.deepEqual(found.body.accepted, [echo.id]);
+  assert.ok(found.body.echoes[0].foundAt, "marked found on the universe");
+  assert.deepEqual(found.body.materials, { carbon: 5, oxygen: 4, uranium: 1 });
+  assert.equal(found.body.research.points, echo.research);
+
+  const again = await call("POST", `/api/universe/${id}/discoveries`, { body: claim });
+  assert.deepEqual(again.body.duplicates, [echo.id]);
+  assert.equal(again.body.research.points, echo.research, "no second payment");
+
+  await call("DELETE", `/api/universe/${id}`);
+});
+
 test("the token signing key persists in the data folder", () => {
   const secret = fs.readFileSync(path.join(dataDir, "secret.key"), "utf8");
   assert.match(secret, /^[0-9a-f]{96}$/);

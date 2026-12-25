@@ -1,14 +1,15 @@
 // utils/discoveryValidator.js
 //
 // Pure validation/normalization for POST /:id/discoveries. Takes the raw
-// client batch and the universe (only .discoveries, .anomalies and .seed are
-// read) and returns normalized discovery docs with SERVER-computed research
+// client batch and the universe (only .discoveries, .anomalies, .echoes and
+// .seed are read) and returns normalized discovery docs with SERVER-computed research
 // values. Duplicates are not errors: retries after a lost ack must be harmless.
 //
 // Every category emitted here must be allowed by DiscoverySchema in
 // models/Universe.js - tests/discoverySchema.test.js holds the two together.
 const { OBJECT_CLASSES, ANOMALY_SCAN_BASE } = require("./researchValues");
 const { verifyWonderClaim, wonderKind } = require("./wonders");
+const { verifyEchoClaim, echoName } = require("./echoes");
 
 const OBJ_ID_RE = /^obj:-?\d+:-?\d+:\d+$/;
 
@@ -85,6 +86,25 @@ function prepareDiscoveries(universe, rawList) {
           objectClass: w.kind,
           rarity: "legendary",
           researchValue: kind.research,
+        };
+      }
+    } else if (raw.category === "echo") {
+      // Echoes are checked against the universe's STORED list (utils/echoes.js)
+      // - they come from the account, not the seed. One that's already been
+      // found is a duplicate even if its discovery record was later evicted.
+      const claim = verifyEchoClaim(universe, raw);
+      if (claim?.duplicate) {
+        duplicates.push(raw.id);
+        continue;
+      }
+      if (claim) {
+        doc = {
+          id: claim.echo.id,
+          name: sanitizeName(raw.name, echoName(claim.echo)),
+          category: "echo",
+          objectClass: claim.echo.kind,
+          rarity: "legendary",
+          researchValue: claim.echo.research,
         };
       }
     } else if (OBJ_ID_RE.test(raw.id)) {

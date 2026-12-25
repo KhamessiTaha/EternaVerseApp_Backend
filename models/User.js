@@ -52,6 +52,11 @@ const userSchema = new mongoose.Schema({
   // Universes die; works don't. This is the list the Curator names when you
   // arrive somewhere new - the same job the pantheon does for ascended species.
   works: { type: [mongoose.Schema.Types.Mixed], default: [] },
+  // Universes that ENDED, newest first, capped (utils/echoes.js). With the
+  // pantheon and works, the third thing a run leaves behind: each one can
+  // return as an "elegy" echo in a later universe. Recorded the moment a
+  // universe ends, so deleting the universe doesn't erase that it existed.
+  fallen: { type: [mongoose.Schema.Types.Mixed], default: [] },
   // Account-wide ship loadout (see utils/hullCatalog.js) - cosmetic only,
   // carries across every universe. Validated server-side against the
   // player's unlocked achievements on every write, never trust the client.
