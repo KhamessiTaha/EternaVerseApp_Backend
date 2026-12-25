@@ -1,0 +1,118 @@
+// tests/localServer.test.js
+//
+// End to end through the real Express app and Mongoose models, with saves on
+// disk instead of in Atlas - the desktop build's whole backend.
+const { test, before, after } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { startLocalServer, LOCAL_KEY_HEADER } = require("../local/server");
+const { LocalStore } = require("../local/localStore");
+
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "ev-local-"));
+let server;
+let token;
+
+async function call(method, route, { body, auth = true, key = true } = {}) {
+  const headers = { "content-type": "application/json" };
+  if (key) headers[LOCAL_KEY_HEADER] = server.accessKey;
+  if (auth && token) headers.authorization = `Bearer ${token}`;
+  const res = await fetch(`http://127.0.0.1:${server.port}${route}`, {
+    method, headers, body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch { /* not JSON */ }
+  return { status: res.status, body: json, text };
+}
+
+before(async () => {
+  // The routes log every tick; keep test output readable.
+  console.log = () => {};
+  server = await startLocalServer({ dataDir });
+});
+
+after(async () => {
+  await server?.close();
+});
+
+test("refuses any request without the per-launch key, even with a valid route", async () => {
+  const res = await call("POST", "/api/auth/local", { key: false, auth: false });
+  assert.equal(res.status, 403);
+  const wrong = await fetch(`http://127.0.0.1:${server.port}/api/auth/local`, {
+    method: "POST", headers: { [LOCAL_KEY_HEADER]: "0".repeat(server.accessKey.length) },
+  });
+  assert.equal(wrong.status, 403);
+});
+
+test("the local profile is created once and reused", async () => {
+  const first = await call("POST", "/api/auth/local", { auth: false });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.isLocal, true);
+  const second = await call("POST", "/api/auth/local", { auth: false });
+  assert.equal(second.body.userId, first.body.userId);
+  token = second.body.token;
+
+  const profile = await call("GET", "/api/user/profile");
+  assert.equal(profile.status, 200);
+  assert.equal(profile.body.username, "Warden");
+  assert.equal(profile.body.password, undefined, "select('-password') still applies");
+});
+
+test("a universe can be created, listed, simulated, surveyed and deleted - and it's on disk", async () => {
+  const created = await call("POST", "/api/universe", { body: { name: "Hearth", difficulty: "Beginner" } });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.universe._id;
+
+  const list = await call("GET", "/api/universe");
+  assert.equal(list.body.universes.length, 1);
+  assert.equal(list.body.universes[0].anomalies, undefined, "list omits the heavy arrays");
+
+  const loaded = await call("GET", `/api/universe/${id}`);
+  assert.equal(loaded.status, 200);
+  assert.equal(loaded.body.universe.name, "Hearth");
+
+  // Pretend the player was away for an hour so a live tick has real steps.
+  const store = new LocalStore(path.join(dataDir, "db"));
+  const onDisk = await store.collection("universes").findOne({});
+  assert.equal(String(onDisk._id), id);
+  assert.ok(onDisk.lastVisitedAt instanceof Date, "the fire-and-forget visit stamp landed");
+  const Universe = require("../models/Universe");
+  await Universe.updateOne({ _id: id }, { $set: { lastSimulatedAt: new Date(Date.now() - 3600e3) } });
+
+  const sim = await call("POST", `/api/universe/${id}/simulate`, { body: { playerPosition: { x: 10, y: 20 } } });
+  assert.equal(sim.status, 200, sim.text);
+  assert.ok(sim.body.steps > 0, `expected simulation steps, got ${sim.body.steps}`);
+
+  const found = await call("POST", `/api/universe/${id}/discoveries`, {
+    body: { discoveries: [{ id: "obj:-3:12:4", name: "EVC 421", category: "galaxy", objectClass: "SBb", location: { x: -2500.5, y: 12100 } }] },
+  });
+  assert.equal(found.status, 200, found.text);
+  assert.deepEqual(found.body.accepted, ["obj:-3:12:4"]);
+  assert.ok(found.body.research.points > 0);
+  assert.ok(Array.isArray(found.body.daily?.tasks), "the Daily Survey was consulted");
+
+  const again = await call("POST", `/api/universe/${id}/discoveries`, {
+    body: { discoveries: [{ id: "obj:-3:12:4", name: "EVC 421", category: "galaxy", objectClass: "SBb", location: { x: -2500.5, y: 12100 } }] },
+  });
+  assert.deepEqual(again.body.duplicates, ["obj:-3:12:4"]);
+
+  // A fresh store reading the files sees everything the server wrote.
+  const reread = await new LocalStore(path.join(dataDir, "db")).collection("universes").findOne({});
+  assert.equal(reread.discoveries.length, 1);
+  assert.equal(reread.lastPlayerPosition.x, 10);
+  // Whether the survey wrote depends on today's contract; when it did, the
+  // revision-guarded update must have landed on disk too.
+  const user = await new LocalStore(path.join(dataDir, "db")).collection("users").findOne({});
+  if (found.body.daily.tasks.some((t) => t.progress > 0)) assert.ok(user.daily?.rev >= 1);
+
+  const removed = await call("DELETE", `/api/universe/${id}`);
+  assert.equal(removed.status, 200, removed.text);
+  assert.equal(fs.readdirSync(path.join(dataDir, "db", "universes")).filter((f) => f.endsWith(".json")).length, 0);
+});
+
+test("the token signing key persists in the data folder", () => {
+  const secret = fs.readFileSync(path.join(dataDir, "secret.key"), "utf8");
+  assert.match(secret, /^[0-9a-f]{96}$/);
+});

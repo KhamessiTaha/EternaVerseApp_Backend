@@ -2,9 +2,12 @@ const express = require("express");
 const cors = require("cors");
 const dotenv = require("dotenv");
 const mongoose = require("mongoose");
-const { inject } = require("@vercel/analytics");
 
 dotenv.config();
+
+// Set by local/server.js (the desktop build): models are already wired to an
+// on-disk store, so there is no MongoDB to connect to and no analytics to send.
+const LOCAL_MODE = Boolean(process.env.EV_LOCAL_DB);
 
 let isConnected = false;
 
@@ -29,23 +32,27 @@ async function connectDB() {
 const app = express();
 
 // Initialize Vercel Analytics
-try {
-  inject();
-} catch (err) {
-  console.warn("Vercel Analytics initialization warning:", err.message);
+if (!LOCAL_MODE) {
+  try {
+    require("@vercel/analytics").inject();
+  } catch (err) {
+    console.warn("Vercel Analytics initialization warning:", err.message);
+  }
 }
 
 app.use(cors());
 app.use(express.json());
 
-app.use(async (req, res, next) => {
-  try {
-    await connectDB();
-    next();
-  } catch (err) {
-    res.status(500).json({ error: "Database connection failed" });
-  }
-});
+if (!LOCAL_MODE) {
+  app.use(async (req, res, next) => {
+    try {
+      await connectDB();
+      next();
+    } catch (err) {
+      res.status(500).json({ error: "Database connection failed" });
+    }
+  });
+}
 
 app.get("/", (req, res) => {
   res.send("EternaVerseApp API running on Vercel");

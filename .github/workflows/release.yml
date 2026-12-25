@@ -6,6 +6,11 @@
 # hand - the commit messages decide the version (.github/scripts/release.cjs,
 # shared with the other two repos). Deploys are unaffected: Vercel still
 # deploys every push to main on its own.
+#
+# The desktop edition bundles this backend to play offline, so a release also
+# tells EternaVerseDesktop to rebuild around it - through the same
+# DESKTOP_DISPATCH_TOKEN secret the game repo uses (add it here too). Without
+# it the backend still releases and the desktop simply isn't notified.
 name: Release
 
 on:
@@ -55,3 +60,21 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "EternaVerse Backend ${{ steps.plan.outputs.tag }}" \
             --notes-file "${{ steps.plan.outputs.notes_file }}"
+
+      # DESKTOP_DISPATCH_TOKEN: a fine-grained personal access token with
+      # access to ONLY the EternaVerseDesktop repo and "Contents: Read and
+      # write" permission, saved as a repository secret here.
+      - name: Tell the desktop app to follow
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.DESKTOP_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::DESKTOP_DISPATCH_TOKEN is not set - the desktop installer was not rebuilt for ${{ steps.plan.outputs.tag }}."
+            exit 0
+          fi
+          gh api repos/KhamessiTaha/EternaVerseDesktop/dispatches \
+            -f event_type=backend-released \
+            -f "client_payload[version]=${{ steps.plan.outputs.version }}" \
+            -f "client_payload[bump]=${{ steps.plan.outputs.bump }}"
+          echo "Desktop notified: rebuilding around backend ${{ steps.plan.outputs.tag }}."
