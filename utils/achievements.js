@@ -8,6 +8,7 @@
 // cheap and idempotent, so over-calling it is safe.
 
 const { WONDER_IDS } = require("./wonders");
+const { WONDER_SETS, completedSets } = require("./wonderSets");
 
 // Distinct Wonder kinds found in this universe. Read from classesDiscovered,
 // not the discoveries array: discoveries evicts its oldest entries past 1000,
@@ -57,6 +58,10 @@ const CATALOG = [
     check: (u) => wonderKindsFound(u) >= 1 },
   { id: "seven-wonders", tier: "gold", title: "Seven Wonders", description: "Find seven different kinds of Wonder in a single universe.",
     check: (u) => wonderKindsFound(u) >= 7 },
+  { id: "set-collector", tier: "silver", title: "Set Collector", description: "Complete a Wonder set in a single universe.",
+    check: (u) => completedSets(u.research?.classesDiscovered).some((s) => WONDER_SETS.includes(s)) },
+  { id: "cosmic-atlas", tier: "platinum", title: "The Cosmic Atlas", description: "Find all twelve kinds of Wonder in a single universe.",
+    check: (u) => wonderKindsFound(u) >= WONDER_IDS.length },
 
   // Progression
   { id: "well-equipped", tier: "gold", title: "Well Equipped", description: "Max every ship upgrade track.",

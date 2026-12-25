@@ -30,6 +30,7 @@ const { awardAchievements } = require("../utils/achievements");
 const { applyMinorResolution } = require("../utils/minorAnomalies");
 const { claimEventReward } = require("../utils/eventRewards");
 const { recordDailyProgress } = require("../utils/dailySurvey");
+const { newlyCompletedSets } = require("../utils/wonderSets");
 const User = require("../models/User");
 
 router.use(verifyToken);
@@ -708,6 +709,7 @@ router.post("/:id/discoveries", async (req, res) => {
 
     const { accepted, duplicates, rejected } = prepareDiscoveries(uni, raw);
     let daily;
+    let wonderSets = [];
 
     if (accepted.length > 0) {
       // Only NEW, validated discoveries count toward the Daily Survey.
@@ -742,10 +744,26 @@ router.post("/:id/discoveries", async (req, res) => {
       uni.research.points = (uni.research.points || 0) + earned;
       uni.research.totalEarned = (uni.research.totalEarned || 0) + earned;
       uni.research.discoveryCount = (uni.research.discoveryCount || 0) + accepted.length;
+      if (!Array.isArray(uni.research.classesDiscovered)) uni.research.classesDiscovered = [];
+      const classesBefore = [...uni.research.classesDiscovered];
       for (const d of accepted) {
         if (!uni.research.classesDiscovered.includes(d.objectClass)) {
           uni.research.classesDiscovered.push(d.objectClass);
         }
+      }
+
+      // Wonder sets (utils/wonderSets.js): a set pays once, the batch that
+      // completes it. Not multiplied by streak/classify - it's a collection
+      // bonus, not a scan.
+      wonderSets = newlyCompletedSets(classesBefore, uni.research.classesDiscovered);
+      for (const s of wonderSets) {
+        uni.research.points += s.bonus;
+        uni.research.totalEarned += s.bonus;
+        recordEvent(uni, {
+          type: "discovery",
+          description: `Wonder set complete: ${s.label} (+${s.bonus} RP)`,
+          effects: { wonderSet: s.id, researchValue: s.bonus },
+        });
       }
 
       for (const d of accepted.filter((a) => a.rarity === "rare" || a.rarity === "exceptional" || a.rarity === "legendary")) {
@@ -773,7 +791,8 @@ router.post("/:id/discoveries", async (req, res) => {
       rejected,
       research: uni.research,
       newAchievements,
-      daily
+      daily,
+      wonderSets
     });
   } catch (err) {
     console.error("Discoveries error:", err);
