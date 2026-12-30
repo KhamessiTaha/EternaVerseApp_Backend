@@ -82,7 +82,7 @@ const TEMPLATES = [
   {
     id: "shepherd", metric: "ageMyr", counts: [200, 400, 800], rewardPer: 0.15,
     title: (n) => `Shepherd the universe through ${n} million years`,
-    description: "Time passes even while you're away - the simulation never sleeps.",
+    description: "The universe only ages while you fly - cover ground and it moves with you.",
   },
   {
     id: "war-broker", metric: "warsBrokered", counts: [1], rewardPer: 140,

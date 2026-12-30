@@ -73,17 +73,29 @@ test("a universe can be created, listed, simulated, surveyed and deleted - and i
   assert.equal(loaded.status, 200);
   assert.equal(loaded.body.universe.name, "Hearth");
 
-  // Pretend the player was away for an hour so a live tick has real steps.
+  // The away digest is gone: no previous-visit anchors, no visit stamp.
+  assert.equal(loaded.body.previousVisit, undefined, "GET no longer returns previousVisit");
   const store = new LocalStore(path.join(dataDir, "db"));
   const onDisk = await store.collection("universes").findOne({});
   assert.equal(String(onDisk._id), id);
-  assert.ok(onDisk.lastVisitedAt instanceof Date, "the fire-and-forget visit stamp landed");
+  assert.equal(onDisk.lastVisitedAt, undefined, "no visit stamp");
+
+  // An hour away with no travel report: the universe has not moved.
   const Universe = require("../models/Universe");
   await Universe.updateOne({ _id: id }, { $set: { lastSimulatedAt: new Date(Date.now() - 3600e3) } });
-
   const sim = await call("POST", `/api/universe/${id}/simulate`, { body: { playerPosition: { x: 10, y: 20 } } });
   assert.equal(sim.status, 200, sim.text);
-  assert.ok(sim.body.steps > 0, `expected simulation steps, got ${sim.body.steps}`);
+  assert.equal(sim.body.steps, 0, "simulate with no travel report advances nothing even after an hour away");
+  const idle = await new LocalStore(path.join(dataDir, "db")).collection("universes").findOne({});
+  assert.equal(idle.travel ?? null, null, "no report, no anchor");
+
+  // A first report opens the anchor (0 steps) and is saved with the position.
+  const opened = await call("POST", `/api/universe/${id}/simulate`, {
+    body: { playerPosition: { x: 10, y: 20 }, travel: { odometer: 0, position: { x: 10, y: 20 }, epoch: 0 } },
+  });
+  assert.equal(opened.status, 200, opened.text);
+  assert.equal(opened.body.steps, 0);
+  assert.equal(opened.body.travel.odometer, 0);
 
   const found = await call("POST", `/api/universe/${id}/discoveries`, {
     body: { discoveries: [{ id: "obj:-3:12:4", name: "EVC 421", category: "galaxy", objectClass: "SBb", location: { x: -2500.5, y: 12100 } }] },
@@ -139,6 +151,75 @@ test("a past universe's work echoes into a new one, and pays once", async () => 
   assert.equal(again.body.research.points, echo.research, "no second payment");
 
   await call("DELETE", `/api/universe/${id}`);
+});
+
+test("travel is the clock: reported distance becomes steps, the anchor persists, and vessel-lost bumps the epoch", async () => {
+  const created = await call("POST", "/api/universe", { body: { name: "Wayfarer", difficulty: "Intermediate" } });
+  assert.equal(created.status, 201, created.text);
+  const id = created.body.universe._id;
+  const readDisk = () => new LocalStore(path.join(dataDir, "db")).collection("universes").findOne({ name: "Wayfarer" });
+
+  // An anchor at the origin, last heard from an hour ago, so the speed
+  // ceiling has room for the 9,000 u below.
+  const Universe = require("../models/Universe");
+  await Universe.updateOne({ _id: id }, {
+    $set: { travel: { odometer: 0, accounted: 0, position: { x: 0, y: 0 }, reportedAt: new Date(Date.now() - 3600e3), epoch: 0 } },
+  });
+
+  // simulate credits reported travel as steps and saves the anchor
+  const flown = await call("POST", `/api/universe/${id}/simulate`, {
+    body: { playerPosition: { x: 9000, y: 0 }, travel: { odometer: 9000, position: { x: 9000, y: 0 }, epoch: 0 } },
+  });
+  assert.equal(flown.status, 200, flown.text);
+  assert.equal(flown.body.steps, 3);
+  assert.equal(flown.body.travel.accounted, 9000);
+  let disk = await readDisk();
+  assert.equal(disk.travel.accounted, 9000);
+  assert.equal(disk.travel.position.x, 9000);
+
+  // a 0-step report still saves the travel anchor
+  const nudge = await call("POST", `/api/universe/${id}/simulate`, {
+    body: { playerPosition: { x: 9500, y: 0 }, travel: { odometer: 9500, position: { x: 9500, y: 0 }, epoch: 0 } },
+  });
+  assert.equal(nudge.status, 200, nudge.text);
+  assert.equal(nudge.body.steps, 0);
+  assert.equal(nudge.body.skipped, true);
+  disk = await readDisk();
+  assert.equal(disk.travel.odometer, 9500);
+
+  // vessel-lost resets the anchor and bumps the epoch
+  const lost = await call("POST", `/api/universe/${id}/vessel-lost`);
+  assert.equal(lost.status, 200, lost.text);
+  assert.equal(lost.body.universe.travel.epoch, 1);
+  assert.deepEqual(lost.body.universe.travel.position, { x: 0, y: 0 });
+  assert.equal(lost.body.universe.travel.odometer, 9500);
+  disk = await readDisk();
+  assert.equal(disk.travel.epoch, 1);
+
+  // A garbage report is ignored, not a 500.
+  const junk = await call("POST", `/api/universe/${id}/simulate`, { body: { travel: { odometer: "lots" } } });
+  assert.equal(junk.status, 200, junk.text);
+  assert.equal(junk.body.steps, 0);
+
+  await call("DELETE", `/api/universe/${id}`);
+});
+
+test("the dev rewind-visit route is gone, even for an admin", async () => {
+  // Non-admins get 404 from every dev route, so promote the profile first.
+  const User = require("../models/User");
+  const profile = await call("GET", "/api/user/profile");
+  await User.updateOne({ _id: profile.body._id }, { $set: { isAdmin: true } });
+  try {
+    const created = await call("POST", "/api/universe", { body: { name: "Gone" } });
+    const id = created.body.universe._id;
+    const still = await call("POST", `/api/universe/${id}/dev/grant-research`, { body: { amount: 1 } });
+    assert.equal(still.status, 200, "admin can reach a dev route that still exists");
+    const res = await call("POST", `/api/universe/${id}/dev/rewind-visit`);
+    assert.equal(res.status, 404);
+    await call("DELETE", `/api/universe/${id}`);
+  } finally {
+    await User.updateOne({ _id: profile.body._id }, { $set: { isAdmin: false } });
+  }
 });
 
 test("the token signing key persists in the data folder", () => {

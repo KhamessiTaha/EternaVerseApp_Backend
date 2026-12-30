@@ -63,15 +63,6 @@ test("regen climbs toward but not past the ceiling when calm", () => {
   assert.ok(uni.currentState.stabilityIndex > 0.4);
 });
 
-test("offline drain is reduced and never breaches the floor", () => {
-  const uni = makeUniverse({ currentState: { stabilityIndex: 0.22 }, anomalies: [anomaly(5), anomaly(5), anomaly(5), anomaly(5)] });
-  const eng = new PhysicsEngine(uni, {});
-  eng._updateCeilingAndMetrics();
-  for (let i = 0; i < 50; i++) { eng._updateCeilingAndMetrics(); eng.applyStabilityDynamics({ offline: true }); }
-  assert.ok(uni.currentState.stabilityIndex >= cfg.OFFLINE_FLOOR - 1e-9);
-  assert.equal(uni.currentState.criticalSteps, 0, "offline never arms the crisis counter");
-});
-
 test("crisis counter arms online and clears on recovery", () => {
   const uni = makeUniverse({ currentState: { stabilityIndex: 0.10 }, anomalies: [anomaly(5), anomaly(5)] });
   const eng = new PhysicsEngine(uni, {});

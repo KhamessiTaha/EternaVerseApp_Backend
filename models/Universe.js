@@ -237,6 +237,10 @@ const UniverseSchema = new Schema({
     x: { type: Number, default: 0 },
     y: { type: Number, default: 0 }
   },
+  // Travel is the clock (utils/travelClock.js): the server's mileage anchor -
+  // { odometer, accounted, position: {x, y}, reportedAt, epoch }. Null until
+  // the first travel report.
+  travel: { type: Schema.Types.Mixed, default: null },
   anomalies: { type: [AnomalySchema], default: [] },
   discoveries: { type: [DiscoverySchema], default: [] },
   research: { type: ResearchSchema, default: () => ({}) },
@@ -248,16 +252,11 @@ const UniverseSchema = new Schema({
   // Per-kind cooldown timestamps for live cosmic event rewards
   // (utils/eventRewards.js) - { supernova: ms, comet: ms, derelict: ms }
   eventRewards: { type: Schema.Types.Mixed, default: {} },
-  // "While you were away" digest anchors: when the player last had this
-  // universe open (entry + live ticks stamp these; the cron sweep never
-  // does) and the universe age at that moment
-  lastVisitedAt: { type: Date, default: null },
-  lastVisitAge: { type: Number, default: null },
   // Interstellar wars in progress (utils/warSystem.js):
   // [{ id, a: civId, b: civId, scoreA, scoreB, startedAt }]
   activeWars: { type: [Schema.Types.Mixed], default: [] },
   // Monotonic simulation-step counter, persisted so time-bounded mechanics
-  // (civ petition deadlines) survive across separate advance/sweep calls.
+  // (civ petition deadlines) survive across separate advance calls.
   simStep: { type: Number, default: 0 },
   // The player's "chosen species" - the civ they've committed to shepherding up
   // the Kardashev ladder. Their rise/fall drives the game's long arc.

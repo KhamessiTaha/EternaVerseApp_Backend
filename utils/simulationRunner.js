@@ -1,11 +1,15 @@
 // utils/simulationRunner.js
 //
-// The core catch-up simulation, shared by two callers with identical
-// semantics: the player-facing POST /:id/simulate route, and the cron sweep
-// (routes/cron.js) that advances every running universe while nobody is
-// online. Mutates the passed universe document (state, anomalies, events,
-// timestamps, markModified flags) but never saves - persistence is the
-// caller's job.
+// The core simulation pipeline: run N steps of physics, anomalies, stability,
+// petitions and end conditions. Mutates the passed universe document (state,
+// anomalies, events, timestamps, markModified flags) but never saves -
+// persistence is the caller's job.
+//
+// Travel is the clock: the runner never decides how many steps are owed. The
+// simulate route turns distance flown into steps (utils/travelClock.js) and
+// passes them in; vessel-lost and the admin fast-forward pass forceSteps.
+// Wall time alone advances nothing, so there is no catch-up and no offline
+// mode - every step runs live, because the player was there and chose to fly.
 const PhysicsEngine = require("./physicsEngine");
 const AnomalyGenerator = require("./anomalyGenerator");
 const EndConditions = require("./endConditions");
@@ -18,27 +22,9 @@ const COSMO = require("./cosmologyConfig");
 
 const { generatePetitions, expirePetitions } = require("./petitionSystem");
 
-// How much real-world time one simulation step represents. The universe
-// advances based on wall-clock time since it was last simulated, capped at
-// MAX_STEPS per call (~50 min of catch-up) so a long-abandoned universe
-// can't make one request run unbounded work.
-const SECONDS_PER_STEP = 30;
-const MAX_STEPS = 100;
-
-// A live session ticks one step at a time, SECONDS_PER_STEP apart. Anything
-// longer than a couple of steps in a single call is CATCH-UP: wall-clock time
-// the player was not here for and could not possibly have been resolving
-// anomalies during. Those steps run with offline semantics (softened drain, a
-// floor, and no crisis counter) no matter which route asks for them.
-//
-// This used to be decided by the caller - only the cron sweep passed
-// `offline` - which was fine while the sweep existed. With the sweep disabled,
-// every minute of away-time started being replayed through the ONLINE path on
-// the player's next visit: full drain, the critical multiplier, and a crisis
-// counter arming for up to 100 consecutive steps. The universe collapsed in
-// the seconds after the player came back, from a fight they were never present
-// for. Losing should require failing while playing, not while at dinner.
-const ATTENDED_STEPS = 2;
+// Hard bound on forceSteps (admin fast-forward); travelled steps are already
+// capped per call by travelConfig.MAX_STEPS_PER_CALL.
+const MAX_FORCE_STEPS = 500;
 
 // Difficulty configuration. Time steps and anomaly rates come from
 // cosmologyConfig, which derives them all from one budget: ~400 steps from
@@ -84,26 +70,20 @@ function simulationSeed(uni) {
   return `${uni.seed}:${uni.currentState?.age ?? 0}`;
 }
 
-/** Steps owed to this universe based on wall-clock time since last tick. */
-function pendingSteps(uni, now = new Date()) {
-  const lastSimulatedAt = uni.lastSimulatedAt || uni.lastModified || uni.createdAt || now;
-  const elapsedSeconds = Math.max(0, (now - lastSimulatedAt) / 1000);
-  return Math.min(MAX_STEPS, Math.floor(elapsedSeconds / SECONDS_PER_STEP));
-}
-
 /**
- * Run the full simulation pipeline for however many steps this universe is
- * owed. Returns { steps: 0 } when no full step has elapsed yet; otherwise
+ * Run the full simulation pipeline for the given number of steps. Returns
+ * { steps: 0 } when there are none; otherwise
  * { steps, createdAnomalies, Physics, AnomalyGen, EndChecker } so callers
  * can pull stats/warnings from the same engine instances that ran.
  *
- * options.forceSteps (admin dev tooling only): run exactly this many steps
- * regardless of wall-clock time - used to fast-forward test universes.
+ * options.steps: steps earned by travel (utils/travelClock.js).
+ * options.forceSteps: run exactly this many steps (vessel-lost penalty, admin
+ * fast-forward), clamped to 1..MAX_FORCE_STEPS.
  */
 function advanceUniverse(uni, now = new Date(), options = {}) {
   const steps = options.forceSteps
-    ? Math.max(1, Math.min(500, Math.floor(options.forceSteps)))
-    : pendingSteps(uni, now);
+    ? Math.max(1, Math.min(MAX_FORCE_STEPS, Math.floor(options.forceSteps)))
+    : Math.max(0, Math.floor(Number.isFinite(options.steps) ? options.steps : 0));
   if (steps <= 0) {
     return { steps: 0, createdAnomalies: [] };
   }
@@ -142,18 +122,7 @@ function advanceUniverse(uni, now = new Date(), options = {}) {
   const stab = difficultyStability(uni.difficulty || "Intermediate");
   EndChecker.options.crisisWindow = stab.crisisWindow;
 
-  // `forceSteps` (admin fast-forward) deliberately stays ONLINE however long
-  // it runs: it exists precisely to exercise the live drain/crisis arc, and
-  // the pacing tests drive the real loop through it.
-  const unattended = !!options.offline
-    || (!options.forceSteps && steps > ATTENDED_STEPS);
-
   for (let i = 0; i < steps; i++) {
-    // Where the reservoir stood before anything this step touched it. The
-    // offline floor is measured against this, so an anomaly's spawn shock
-    // can't drag the floor down with it (see applyStabilityDynamics).
-    const stabilityAtStepStart = uni.currentState?.stabilityIndex ?? 1;
-
     Physics.simulateStep(); // expansion/structures/life + ceiling + metrics
 
     const newAnomalies = AnomalyGen.generateAnomalies();
@@ -175,8 +144,6 @@ function advanceUniverse(uni, now = new Date(), options = {}) {
 
     // Reservoir drain/regen/crisis for this step's anomaly set
     Physics.applyStabilityDynamics({
-      offline: unattended,
-      floorReference: stabilityAtStepStart,
       drainScale: stab.drainScale,
       regenScale: stab.regenScale
     });
@@ -223,10 +190,7 @@ function advanceUniverse(uni, now = new Date(), options = {}) {
 }
 
 module.exports = {
-  SECONDS_PER_STEP,
-  MAX_STEPS,
   difficultyOptions,
   simulationSeed,
-  pendingSteps,
   advanceUniverse
 };

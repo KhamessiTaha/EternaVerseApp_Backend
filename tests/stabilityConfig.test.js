@@ -8,7 +8,6 @@ test("core constants are present and sane", () => {
   assert.ok(cfg.STABILITY_REGEN > 0);
   assert.ok(cfg.CRITICAL_THRESHOLD < cfg.CRISIS_CLEAR_THRESHOLD);
   assert.equal(cfg.CEILING_BASE + cfg.CEILING_SPAN, 1);
-  assert.ok(cfg.OFFLINE_FLOOR > cfg.CRITICAL_THRESHOLD); // offline can't reach crisis
 });
 
 test("difficultyStability escalates harder tiers", () => {

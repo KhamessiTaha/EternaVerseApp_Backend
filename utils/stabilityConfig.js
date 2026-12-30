@@ -32,10 +32,6 @@ module.exports = {
   SPREAD_SEVERITY_MIN: 4,         // only sev >= this can spawn neighbors
   SPREAD_CHANCE_PER_STEP: 0.02,   // per eligible anomaly, per step
 
-  // Offline (cron sweep)
-  OFFLINE_DRAIN_SCALE: 0.4,       // reduced drain while unattended
-  OFFLINE_FLOOR: 0.20,            // offline drain can't push below this
-
   // Per-difficulty stability scaling. Higher tiers drain faster, regen
   // weaker, and collapse after fewer sustained-critical steps.
   difficultyStability(difficulty) {

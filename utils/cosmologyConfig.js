@@ -3,8 +3,9 @@
 // THE CALIBRATION TARGET, and every constant derived from it.
 //
 //   One universe runs ~400 simulation steps from Big Bang to a Type III
-//   Ascension. At SECONDS_PER_STEP = 30 that is ~2-4 hours of ACTIVE play
-//   (there is no background sweep - universes only advance while played).
+//   Ascension. A step is 3 sectors (3,000 u) of galactic flight
+//   (utils/travelConfig.js), so ~400 steps = 1,200 sectors, about 33 min of
+//   non-stop cruising; real sessions are longer because stopping is free.
 //
 // Everything below is tuned so the milestones land inside that budget:
 //

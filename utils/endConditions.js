@@ -30,8 +30,8 @@ class EndConditions {
 
     // Instability collapse: the reservoir has held critical (< threshold) for
     // longer than this difficulty tolerates. criticalSteps is maintained by
-    // PhysicsEngine.applyStabilityDynamics and never increments offline, so a
-    // universe can't collapse from the cron sweep alone.
+    // PhysicsEngine.applyStabilityDynamics. Steps only run when the player
+    // travels, so a universe can't collapse while nobody is flying it.
     const crisisWindow = this.options.crisisWindow ?? 12;
     if ((cs.criticalSteps || 0) >= crisisWindow) {
       this.universe.status = "ended";

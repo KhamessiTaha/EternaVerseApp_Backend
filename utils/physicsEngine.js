@@ -1016,11 +1016,10 @@ class PhysicsEngine {
 
   // Reservoir update: drain from active anomalies, regen when calm, crisis
   // tracking. Runs ONCE per step in the runner, after anomalies are generated
-  // and escalated. `offline` (cron sweep) softens drain, floors it, and never
-  // arms the crisis counter.
+  // and escalated. Every step is live (travel is the clock - there is no
+  // offline catch-up any more), so the crisis counter always runs.
   applyStabilityDynamics(options = {}) {
     const cs = this.universe.currentState;
-    const offline = !!options.offline;
     const drainScale = options.drainScale ?? 1.0;
     const regenScale = options.regenScale ?? 1.0;
 
@@ -1033,36 +1032,18 @@ class PhysicsEngine {
       0
     ) * drainScale;
 
-    if (offline) drain *= STAB.OFFLINE_DRAIN_SCALE;
-    else if (prev < STAB.CRITICAL_THRESHOLD) drain *= STAB.CRITICAL_DRAIN_MULTIPLIER;
+    if (prev < STAB.CRITICAL_THRESHOLD) drain *= STAB.CRITICAL_DRAIN_MULTIPLIER;
 
     const regen = (active.length <= STAB.REGEN_ANOMALY_THRESHOLD && prev < ceiling)
       ? STAB.STABILITY_REGEN * regenScale
       : 0;
 
-    let next = this._clamp(prev - drain + regen, 0, ceiling);
-    if (offline) {
-      // Offline drain may lower toward the floor but never below it, and never
-      // lifts a universe already parked below the floor.
-      //
-      // The reference is where the reservoir stood at the START of this step,
-      // NOT `prev`. Anomalies spawned earlier in the same step apply their
-      // stabilityImpact directly to stabilityIndex (anomalyGenerator), so by
-      // the time we get here `prev` may already be below the floor - and
-      // `min(prev, FLOOR)` would then adopt that damaged value as the new
-      // floor, ratcheting the universe down a little further every step. That
-      // is how a 100-step absence still drained a universe to ~0.04 with the
-      // floor supposedly holding it at 0.20.
-      const reference = options.floorReference ?? prev;
-      next = Math.max(next, Math.min(reference, STAB.OFFLINE_FLOOR));
-    }
+    const next = this._clamp(prev - drain + regen, 0, ceiling);
     cs.stabilityIndex = next;
 
-    if (!offline) {
-      if (next < STAB.CRITICAL_THRESHOLD) cs.criticalSteps = (cs.criticalSteps || 0) + 1;
-      else if (next > STAB.CRISIS_CLEAR_THRESHOLD) cs.criticalSteps = 0;
-      // between the two thresholds: hold the counter (hysteresis)
-    }
+    if (next < STAB.CRITICAL_THRESHOLD) cs.criticalSteps = (cs.criticalSteps || 0) + 1;
+    else if (next > STAB.CRISIS_CLEAR_THRESHOLD) cs.criticalSteps = 0;
+    // between the two thresholds: hold the counter (hysteresis)
 
     this.stabilityHistory.push(next);
     if (this.stabilityHistory.length > this.maxHistoryLength) this.stabilityHistory.shift();

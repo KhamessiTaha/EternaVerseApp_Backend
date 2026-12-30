@@ -21,6 +21,7 @@ const Run = require("../models/Run");
 const { validatePurchase, CONTAINMENT_BONUS_PER_LEVEL } = require("../utils/upgradeCatalog");
 const { doctrineModifiers, isValidDoctrine } = require("../utils/doctrineCatalog");
 const { difficultyOptions, simulationSeed, advanceUniverse } = require("../utils/simulationRunner");
+const { defaultTravel, parseTravelReport, creditTravel } = require("../utils/travelClock");
 const { difficultyStability } = require("../utils/stabilityConfig");
 const { applyContact, civDesignation } = require("../utils/contactSystem");
 const { respondToPetition } = require("../utils/petitionSystem");
@@ -351,28 +352,33 @@ router.get("/:id", async (req, res) => {
       }
     }
 
-    // "While you were away": hand back the PREVIOUS visit anchors for the
-    // client's digest, then stamp this visit. Fire-and-forget - the stamp
-    // must never delay or fail the load.
-    const previousVisit = {
-      at: uni.lastVisitedAt || null,
-      age: uni.lastVisitAge ?? null,
-    };
-    Universe.updateOne(
-      { _id: uni._id },
-      { lastVisitedAt: new Date(), lastVisitAge: uni.currentState?.age || 0 }
-    ).catch((err) => console.error("Visit stamp failed:", err.message));
-
-    return res.json({ ok: true, universe: uni, previousVisit });
+    return res.json({ ok: true, universe: uni });
   } catch (err) {
     console.error("Get universe error:", err);
     return res.status(500).json({ ok: false, error: "Server error" });
   }
 });
 
-// Advance the universe by however much wall-clock time has elapsed. The
-// pipeline itself lives in utils/simulationRunner.js, shared with the cron
-// sweep so offline and online simulation are bit-identical.
+// Concurrent-writer conflict: another request (a second tab, a vessel-lost,
+// a discovery) saved this universe between our load and save, so Mongoose's
+// version check rejects our stale write ("No matching document found for
+// id..."). Hand back the fresh state instead of a 500 - our report is not
+// lost, because the client's odometer is cumulative and the next report
+// claims it again. Returns null when this was not a version conflict.
+async function freshAfterConflict(saveErr, uni, req) {
+  const isVersionConflict =
+    saveErr.name === "VersionError" || /No matching document found/i.test(saveErr.message);
+  if (!isVersionConflict) return null;
+  const fresh = await Universe.findById(uni._id).lean();
+  if (!fresh || fresh.userId?.toString() !== req.user.id) return null;
+  console.log(`↩️ Simulate save superseded by concurrent writer for ${fresh.name} - returning fresh state`);
+  return fresh;
+}
+
+// Travel is the clock: advance the universe by the distance the player has
+// flown since their last report (utils/travelClock.js) - 3,000 u of galactic
+// flight is one step. No report, or no new distance, advances nothing: an
+// idle universe is frozen. The pipeline lives in utils/simulationRunner.js.
 router.post("/:id/simulate", async (req, res) => {
   try {
     const uni = await findOwnedUniverse(req, res);
@@ -389,7 +395,7 @@ router.post("/:id/simulate", async (req, res) => {
 
     // Player position drives where anomalies spawn - persist whatever the
     // client last reported, and fall back to that if this call doesn't send
-    // one (e.g. the cron sweep, or a tick without a fresh position).
+    // one.
     const incomingPosition = req.body.playerPosition;
     if (
       incomingPosition &&
@@ -400,23 +406,42 @@ router.post("/:id/simulate", async (req, res) => {
     }
 
     const now = new Date();
-    const result = advanceUniverse(uni, now);
+    // A malformed or missing report is ignored (0 steps), never a 500 - an
+    // old cached client that sends no travel simply sees a frozen universe.
+    const report = parseTravelReport(req.body.travel);
+    const credit = report ? creditTravel(uni, report, now) : { steps: 0 };
+    if (report) uni.markModified("travel");
+    const result = advanceUniverse(uni, now, { steps: credit.steps });
 
     if (result.steps === 0) {
-      // Not enough real time has passed for a full step yet - avoid
-      // re-running physics/anomalies/predictions for nothing.
-      const Physics = new PhysicsEngine(uni, { seed: simulationSeed(uni) });
-      return res.json({
-        ok: true,
-        steps: 0,
-        skipped: true,
-        stats: Physics.getStatistics(),
-        createdAnomalies: [],
-        hasEnded: uni.status === "ended",
-        endCondition: uni.endCondition,
-        endReason: uni.endReason,
-        universe: uni
-      });
+      // Not a full step's distance yet - no physics/anomalies/predictions.
+      // The mileage anchor still moved, so a report is saved.
+      const zeroStep = (doc, extra = {}) => {
+        const Physics = new PhysicsEngine(doc, { seed: simulationSeed(doc) });
+        return res.json({
+          ok: true,
+          steps: 0,
+          skipped: true,
+          ...extra,
+          travel: doc.travel ?? null,
+          stats: Physics.getStatistics(),
+          createdAnomalies: [],
+          hasEnded: doc.status === "ended",
+          endCondition: doc.endCondition,
+          endReason: doc.endReason,
+          universe: doc
+        });
+      };
+      if (report) {
+        try {
+          await uni.save();
+        } catch (saveErr) {
+          const fresh = await freshAfterConflict(saveErr, uni, req);
+          if (fresh) return zeroStep(fresh, { concurrent: true });
+          throw saveErr;
+        }
+      }
+      return zeroStep(uni);
     }
 
     // Top up the objective board (covers universes created before missions
@@ -428,8 +453,7 @@ router.post("/:id/simulate", async (req, res) => {
     // The scripted first siege: a star-faring power falls on a young world
     // near the player, once, after they've met their first civilization. The
     // simulation wouldn't produce a Type II for ~200 more steps, so without
-    // this a first session never sees fleet combat at all. Only on a LIVE tick -
-    // the cron sweep must never stage drama nobody is present for.
+    // this a first session never sees fleet combat at all.
     if (shouldStageOpeningSiege(uni)) {
       const siegeEngine = new PhysicsEngine(uni, {
         seed: `${uni.seed}:opening-siege`,
@@ -462,12 +486,6 @@ router.post("/:id/simulate", async (req, res) => {
       }
     }
 
-    // Live tick = the player is HERE: keep the visit anchors fresh so the
-    // away-digest window starts when they actually leave. The cron sweep
-    // deliberately never touches these.
-    uni.lastVisitedAt = now;
-    uni.lastVisitAge = uni.currentState?.age || 0;
-
     // An ascension is recorded on the universe it happened in, which means it
     // would die with that universe. Copy it up to the account so it outlives
     // the cosmos that produced it (utils/pantheon.js).
@@ -480,33 +498,22 @@ router.post("/:id/simulate", async (req, res) => {
     try {
       await uni.save();
     } catch (saveErr) {
-      // Concurrent-writer conflict: the cron sweep (or another request)
-      // advanced this universe between our load and save, so Mongoose's
-      // version check rejects our stale write ("No matching document found
-      // for id..."). The universe DID advance - just not by this request -
-      // so hand back the fresh state instead of a 500. Our own steps are
-      // safely re-derivable: lastSimulatedAt now reflects the other
-      // writer's save, and the next tick catches up whatever remains.
-      const isVersionConflict =
-        saveErr.name === "VersionError" || /No matching document found/i.test(saveErr.message);
-      if (isVersionConflict) {
-        const fresh = await Universe.findById(uni._id).lean();
-        if (fresh && fresh.userId?.toString() === req.user.id) {
-          console.log(`↩️ Simulate save superseded by concurrent writer for ${fresh.name} - returning fresh state`);
-          const Physics = new PhysicsEngine(fresh, { seed: simulationSeed(fresh) });
-          return res.json({
-            ok: true,
-            steps: 0,
-            skipped: true,
-            concurrent: true,
-            stats: Physics.getStatistics(),
-            createdAnomalies: [],
-            hasEnded: fresh.status === "ended",
-            endCondition: fresh.endCondition,
-            endReason: fresh.endReason,
-            universe: fresh
-          });
-        }
+      const fresh = await freshAfterConflict(saveErr, uni, req);
+      if (fresh) {
+        const Physics = new PhysicsEngine(fresh, { seed: simulationSeed(fresh) });
+        return res.json({
+          ok: true,
+          steps: 0,
+          skipped: true,
+          concurrent: true,
+          travel: fresh.travel ?? null,
+          stats: Physics.getStatistics(),
+          createdAnomalies: [],
+          hasEnded: fresh.status === "ended",
+          endCondition: fresh.endCondition,
+          endReason: fresh.endReason,
+          universe: fresh
+        });
       }
 
       console.error("Save error:", saveErr);
@@ -542,6 +549,7 @@ router.post("/:id/simulate", async (req, res) => {
     return res.json({
       ok: true,
       steps: result.steps,
+      travel: uni.travel ?? null,
       stats,
       anomalyStats,
       endStatus,
@@ -608,6 +616,13 @@ router.post("/:id/vessel-lost", async (req, res) => {
     uni.metrics = uni.metrics || {};
     uni.metrics.deaths = (uni.metrics.deaths || 0) + 1;
     uni.markModified("metrics");
+
+    // The ship respawns at the origin: move the mileage anchor there and bump
+    // the epoch, so a position report already in flight from the old life is
+    // credited its distance but can't drag the anchor back (travelClock.js).
+    const travel = uni.travel ?? defaultTravel(uni, now);
+    uni.travel = { ...travel, position: { x: 0, y: 0 }, epoch: (travel.epoch ?? 0) + 1 };
+    uni.markModified("travel");
 
     recordEvent(uni, {
       type: "milestone",
@@ -1780,26 +1795,6 @@ router.post("/:id/dev/grant-materials", requireAdmin, async (req, res) => {
   } catch (err) {
     console.error("Dev grant-materials error:", err);
     return res.status(500).json({ ok: false, error: "Failed to grant materials" });
-  }
-});
-
-// Rewind the visit anchors so the NEXT entry into this universe shows the
-// "while you were away" digest (pair with fast-forward to generate events
-// inside the window)
-router.post("/:id/dev/rewind-visit", requireAdmin, async (req, res) => {
-  try {
-    const uni = await findOwnedUniverse(req, res);
-    if (!uni) return;
-
-    uni.lastVisitedAt = new Date(Date.now() - 2 * 3600 * 1000); // "2 hours ago"
-    uni.lastVisitAge = Math.max(0, (uni.currentState?.age || 0) - 0.5e9);
-    await uni.save();
-
-    console.log(`🛠️ [DEV] Visit anchors rewound for ${uni.name}`);
-    return res.json({ ok: true, universe: uni });
-  } catch (err) {
-    console.error("Dev rewind-visit error:", err);
-    return res.status(500).json({ ok: false, error: "Rewind failed" });
   }
 });
 
