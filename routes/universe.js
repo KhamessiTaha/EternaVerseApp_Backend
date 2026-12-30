@@ -7,6 +7,7 @@ const EndConditions = require("../utils/endConditions");
 const MLPredictor = require("../utils/mlPredictor");
 const Universe = require("../models/Universe");
 const { recordEvent } = require("../utils/eventLog");
+const { seedLife } = require("../utils/seedLife");
 const { prepareDiscoveries } = require("../utils/discoveryValidator");
 const { applyWarStrike } = require("../utils/warStrike");
 const { applyBombardment } = require("../utils/bombardment");
@@ -982,6 +983,35 @@ router.post("/:id/event-reward", async (req, res) => {
   } catch (err) {
     console.error("Event reward error:", err);
     return res.status(500).json({ ok: false, error: "Claim failed" });
+  }
+});
+
+// The Life Comet: the player threw a life-bearing comet at a world, and the
+// client is asking whether life takes hold there. utils/seedLife.js holds the
+// rules (id shapes under this seed, cap, cooldown, one seeding per world).
+router.post("/:id/seed-life", async (req, res) => {
+  try {
+    const uni = await findOwnedUniverse(req, res);
+    if (!uni) return;
+
+    if (uni.status === "ended") {
+      return res.status(400).json({ ok: false, error: "Universe already ended" });
+    }
+
+    const result = seedLife(uni, req.body);
+    if (!result.ok) {
+      return res.status(400).json({ ok: false, error: result.reason, code: result.code, cooldown: !!result.cooldown });
+    }
+
+    ["civilizations", "metrics", "eventRewards", "currentState", "milestones", "significantEvents"]
+      .forEach((path) => uni.markModified(path));
+    uni.lastModified = new Date();
+    await uni.save();
+
+    return res.json({ ok: true, civId: result.civ.id, people: result.people, universe: uni });
+  } catch (err) {
+    console.error("Seed life error:", err);
+    return res.status(500).json({ ok: false, error: "Seeding failed" });
   }
 });
 

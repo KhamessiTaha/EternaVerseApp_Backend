@@ -348,34 +348,46 @@ class PhysicsEngine {
 
   _manageCivilizations(ageGyr, dt) {
     const cs = this.universe.currentState;
-    
-    if (ageGyr < COSMO.CIV_START_GYR || cs.lifeBearingPlanetsCount < 1000) return;
 
-    // 1. EXPECTED CIVILIZATIONS - a bounded SCHEDULE, not a fraction of an
-    // exponentially-growing life count. The old formula (lifeBearing x 1e-4)
-    // blew past the population cap almost immediately and, with 10 spawns per
-    // step, made ~500 civilizations appear all at once.
-    const expectedCivs = Math.floor((ageGyr - COSMO.CIV_START_GYR) * COSMO.CIVS_PER_GYR);
+    // The 4 Gyr gate governs NATURAL arrivals only. A people the player seeded
+    // with a life comet (utils/seedLife.js) exists before it - and must live,
+    // grow and petition from that moment, not sit frozen until 4 Gyr.
+    const naturalOpen = ageGyr >= COSMO.CIV_START_GYR && cs.lifeBearingPlanetsCount >= 1000;
+    const living = this.universe.civilizations.filter(c => !c.extinct);
+    if (!naturalOpen && living.length === 0) return;
 
-    // 2. ENFORCE HARD CAP
-    const activeCivs = this.universe.civilizations.filter(c => !c.extinct).length;
-    const maxCivs = this.options.maxCivilizations;
+    if (naturalOpen) {
+      // 1. EXPECTED CIVILIZATIONS - a bounded SCHEDULE, not a fraction of an
+      // exponentially-growing life count. The old formula (lifeBearing x 1e-4)
+      // blew past the population cap almost immediately and, with 10 spawns per
+      // step, made ~500 civilizations appear all at once.
+      const expectedCivs = Math.floor((ageGyr - COSMO.CIV_START_GYR) * COSMO.CIVS_PER_GYR);
 
-    // 3. SPAWN NEW CIVILIZATIONS (only if under cap and needed)
-    if (expectedCivs > cs.civilizationCount && activeCivs < maxCivs) {
-      const needToAdd = Math.min(
-        expectedCivs - cs.civilizationCount,
-        maxCivs - activeCivs,
-        COSMO.MAX_CIV_SPAWNS_PER_STEP
-      );
+      // Seeded peoples are not part of the natural schedule: seeding must
+      // never delay a natural arrival. With none seeded this is unchanged.
+      const livingSeeded = living.filter(c => c.seeded).length;
+      const naturalCount = cs.civilizationCount - livingSeeded;
 
-      if (needToAdd > 0) {
-        this._spawnCivilizations(needToAdd, ageGyr);
-        cs.civilizationCount += needToAdd;
-        cs.civilizationsCreated = (cs.civilizationsCreated || 0) + needToAdd;
+      // 2. ENFORCE HARD CAP
+      const activeCivs = living.length;
+      const maxCivs = this.options.maxCivilizations;
+
+      // 3. SPAWN NEW CIVILIZATIONS (only if under cap and needed)
+      if (expectedCivs > naturalCount && activeCivs < maxCivs) {
+        const needToAdd = Math.min(
+          expectedCivs - naturalCount,
+          maxCivs - activeCivs,
+          COSMO.MAX_CIV_SPAWNS_PER_STEP
+        );
+
+        if (needToAdd > 0) {
+          this._spawnCivilizations(needToAdd, ageGyr);
+          cs.civilizationCount += needToAdd;
+          cs.civilizationsCreated = (cs.civilizationsCreated || 0) + needToAdd;
+        }
       }
     }
-    
+
     // 4. EVOLVE EXISTING CIVILIZATIONS
     this._evolveCivilizations(dt, ageGyr);
     

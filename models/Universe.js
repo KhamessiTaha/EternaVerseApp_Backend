@@ -109,7 +109,13 @@ const CivilisationSchema = new Schema({
   personality: { type: String, default: null },
   // Active petition the civ has raised to the player (null when none). Mixed
   // so the option/outcome shape can evolve without a migration.
-  petition: { type: Schema.Types.Mixed, default: null }
+  petition: { type: Schema.Types.Mixed, default: null },
+  // Life Comet (utils/seedLife.js): a people the player seeded is pinned to
+  // the world the comet struck - { path: [galaxyId, starId], planetId,
+  // planetName } - and remembers it: { at, planetClass, people }. Both null
+  // for natural civilizations.
+  home: { type: Schema.Types.Mixed, default: null },
+  seeded: { type: Schema.Types.Mixed, default: null }
 }, { _id: false });
 
 const SignificantEventSchema = new Schema({
@@ -188,6 +194,9 @@ const MetricsSchema = new Schema({
   civilizationsMetCulled: { type: Number, default: 0 },
   civilizationsLostCulled: { type: Number, default: 0 },
   civilizationsRescuedCulled: { type: Number, default: 0 },
+  // Life Comet seedings, ever (capped at 3 - a seeded people that dies still
+  // used its slot). See utils/seedLife.js.
+  worldsSeeded: { type: Number, default: 0, min: 0 },
   stabilityScore: { type: Number, default: 1.0 },
   stabilityTrend: { type: Number, default: 0 },
   complexityIndex: { type: Number, default: 0 },

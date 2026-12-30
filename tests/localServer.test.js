@@ -222,6 +222,68 @@ test("the dev rewind-visit route is gone, even for an admin", async () => {
   }
 });
 
+// The Life Comet: a body naming a real world of a real star under this seed.
+const seedBody = (seed, overrides = {}) => ({
+  galaxyId: "obj:0:0:1",
+  starId: "s:1:2:0",
+  planetId: `p:${seed}#sys#s:1:2:0:3`,
+  planetClass: "terran",
+  planetName: "Kepler-4821 d",
+  galaxyX: 120,
+  galaxyY: -40,
+  ...overrides,
+});
+
+test("POST seed-life seeds a civ that GET returns", async () => {
+  const created = await call("POST", "/api/universe", { body: { name: "Garden" } });
+  const { _id: id, seed } = created.body.universe;
+
+  const res = await call("POST", `/api/universe/${id}/seed-life`, { body: seedBody(seed) });
+  assert.equal(res.status, 200, res.text);
+  assert.equal(res.body.ok, true);
+  assert.equal(res.body.people, "garden-world");
+  assert.ok(res.body.civId);
+
+  const loaded = await call("GET", `/api/universe/${id}`);
+  const civ = loaded.body.universe.civilizations.find((c) => c.id === res.body.civId);
+  assert.ok(civ, "the seeded people persisted");
+  assert.equal(civ.home.planetId, `p:${seed}#sys#s:1:2:0:3`);
+  assert.equal(civ.seeded.planetClass, "terran");
+  assert.equal(civ.relationship, 0.6);
+  assert.equal(loaded.body.universe.metrics.worldsSeeded, 1);
+  await call("DELETE", `/api/universe/${id}`);
+});
+
+test("POST seed-life refuses the same world twice", async () => {
+  const Universe = require("../models/Universe");
+  const created = await call("POST", "/api/universe", { body: { name: "Twice" } });
+  const { _id: id, seed } = created.body.universe;
+
+  const first = await call("POST", `/api/universe/${id}/seed-life`, { body: seedBody(seed) });
+  assert.equal(first.status, 200, first.text);
+  // Step past the cooldown, which is checked first, so this proves the
+  // one-seeding-per-world rule.
+  await Universe.updateOne({ _id: id }, { $set: { eventRewards: { seedLife: Date.now() - 16 * 60 * 1000 } } });
+
+  const again = await call("POST", `/api/universe/${id}/seed-life`, { body: seedBody(seed) });
+  assert.equal(again.status, 400);
+  assert.equal(again.body.code, "seeded");
+  assert.equal(again.body.error, "Life already took hold there");
+  await call("DELETE", `/api/universe/${id}`);
+});
+
+test("POST seed-life refuses an ended universe", async () => {
+  const Universe = require("../models/Universe");
+  const created = await call("POST", "/api/universe", { body: { name: "Over" } });
+  const { _id: id, seed } = created.body.universe;
+  await Universe.updateOne({ _id: id }, { $set: { status: "ended" } });
+
+  const res = await call("POST", `/api/universe/${id}/seed-life`, { body: seedBody(seed) });
+  assert.equal(res.status, 400);
+  assert.equal(res.body.error, "Universe already ended");
+  await call("DELETE", `/api/universe/${id}`);
+});
+
 test("the token signing key persists in the data folder", () => {
   const secret = fs.readFileSync(path.join(dataDir, "secret.key"), "utf8");
   assert.match(secret, /^[0-9a-f]{96}$/);
