@@ -124,3 +124,7 @@ test("a missing user still produces a usable row", () => {
   assert.ok(entry);
   assert.equal(entry.username, "a warden");
 });
+
+test("a given-up universe never reaches its seed's board", () => {
+  assert.equal(buildRunEntry(uni(chronicle({ endCondition: "given-up" })), user), null);
+});

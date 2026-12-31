@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
   buildEchoes, echoCandidates, selectEchoes, placeEcho, verifyEchoClaim, recordFallen,
-  remnantMaterials, MAX_ECHOES, MAX_FALLEN, MIN_DIST, MAX_DIST, LEAD_RADIUS,
+  ECHO_KINDS, MAX_ECHOES, MAX_FALLEN, MIN_DIST, MAX_DIST, LEAD_RADIUS,
 } = require("../utils/echoes");
 
 const day = (n) => new Date(Date.UTC(2026, 0, 1 + n));
@@ -26,13 +26,13 @@ test("echoes come from the pantheon, works and fallen - never from the universe 
   assert.ok(!cands.some((c) => c.key === "rem:art_2"), "unknown artifact kinds are skipped");
   const remnant = cands.find((c) => c.kind === "remnant");
   assert.equal(remnant.source.note, "for whoever comes next", "the player's own words carry across");
-  assert.deepEqual(remnant.materials, remnantMaterials("beacon"));
+  assert.equal(remnant.materials, undefined, "a remnant is a memory, not a refund");
 });
 
-test("a remnant returns half of what it cost, rounded up", () => {
-  assert.deepEqual(remnantMaterials("beacon"), { iron: 3, carbon: 2 });
-  assert.deepEqual(remnantMaterials("vault"), { carbon: 5, oxygen: 4, uranium: 1 });
-  assert.equal(remnantMaterials("nope"), null);
+test("a remnant pays research and refunds no materials", () => {
+  const remnant = echoCandidates(account, "here").find((c) => c.kind === "remnant");
+  assert.equal(remnant.materials, undefined);
+  assert.equal(ECHO_KINDS.remnant.research, 100);
 });
 
 test("selection caps at six, two of each kind before any kind gets a third", () => {

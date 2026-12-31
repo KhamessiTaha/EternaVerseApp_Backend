@@ -34,6 +34,7 @@ const { claimEventReward } = require("../utils/eventRewards");
 const { recordDailyProgress } = require("../utils/dailySurvey");
 const { newlyCompletedSets } = require("../utils/wonderSets");
 const { buildEchoes, recordFallen } = require("../utils/echoes");
+const { giveUpUniverse, menuSummary } = require("../utils/oneWorld");
 const User = require("../models/User");
 
 router.use(verifyToken);
@@ -217,6 +218,24 @@ router.get("/leaderboard/:code", async (req, res) => {
   }
 });
 
+// The main menu's view of the account: its one universe (or null) in a light
+// form, and the universes the Warden remembers. Above `/:id` so "current" is
+// never read as an id.
+router.get("/current", async (req, res) => {
+  try {
+    const [uni, user] = await Promise.all([
+      Universe.findOne({ userId: req.user.id }).select("-anomalies -significantEvents"),
+      User.findById(req.user.id).select("fallen").lean(),
+    ]);
+    return res.json({ ok: true, universe: menuSummary(uni), fallen: user?.fallen || [] });
+  } catch (err) {
+    console.error("Current universe error:", err);
+    return res.status(500).json({ ok: false, error: "Server error" });
+  }
+});
+
+const EXISTS = { ok: false, code: "exists", error: "You already have a universe" };
+
 // Get all universes
 router.get("/", async (req, res) => {
   try {
@@ -235,6 +254,13 @@ router.get("/", async (req, res) => {
 router.post("/", async (req, res) => {
   try {
     const { name, seed, difficulty, constants, initialConditions } = req.body;
+
+    // One world at a time: a universe - running, or ended and not yet
+    // erased - blocks a new one. The unique index on userId catches a create
+    // racing this check (below).
+    if (await Universe.exists({ userId: req.user.id })) {
+      return res.status(409).json(EXISTS);
+    }
 
     const validDifficulties = ["Beginner", "Intermediate", "Advanced"];
     const selectedDifficulty = validDifficulties.includes(difficulty) ? difficulty : "Beginner";
@@ -325,6 +351,7 @@ router.post("/", async (req, res) => {
     
     return res.status(201).json({ ok: true, universe: uni });
   } catch (err) {
+    if (err?.code === 11000) return res.status(409).json(EXISTS);
     console.error("Create universe error:", err);
     return res.status(500).json({ ok: false, error: "Failed to create universe" });
   }
@@ -654,11 +681,41 @@ router.post("/:id/vessel-lost", async (req, res) => {
   }
 });
 
-// Delete a universe
+// Let a universe go: it ends now, through the same record a natural end
+// writes - the chronicle, the fallen list (the Warden remembers it). A given-up
+// run never reaches its seed's board (utils/leaderboard.js). Idempotent: a
+// retry on an ended universe just returns it.
+router.post("/:id/give-up", async (req, res) => {
+  try {
+    const uni = await findOwnedUniverse(req, res);
+    if (!uni) return;
+
+    if (giveUpUniverse(uni, new Date())) {
+      await uni.save();
+      await recordUniverseEnd(req.user.id, uni);
+      try {
+        await awardAchievements(User, req.user.id, uni);
+      } catch (err) {
+        console.error("Achievements after give-up failed (non-fatal):", err.message);
+      }
+    }
+
+    return res.json({ ok: true, universe: uni });
+  } catch (err) {
+    console.error("Give up error:", err);
+    return res.status(500).json({ ok: false, error: "Server error" });
+  }
+});
+
+// Erase a universe. Only an ended one: a running universe is given up first,
+// so it always gets its end card and its place in the Warden's memory.
 router.delete("/:id", async (req, res) => {
   try {
     const uni = await findOwnedUniverse(req, res);
     if (!uni) return;
+    if (uni.status !== "ended") {
+      return res.status(409).json({ ok: false, code: "running", error: "End it first" });
+    }
 
     await uni.deleteOne();
 
@@ -847,19 +904,12 @@ router.post("/:id/discoveries", async (req, res) => {
       }
 
       // Legacy echoes: each pays once, so it's marked on the universe's own
-      // list (survives discovery eviction). A remnant also hands back half of
-      // what it cost to build - materials for building something here.
+      // list (survives discovery eviction). Echoes are memories: they pay
+      // research and nothing else - no matter crosses from another universe.
       for (const d of accepted.filter((a) => a.category === "echo")) {
         const echo = (uni.echoes || []).find((e) => e && e.id === d.id);
         if (!echo) continue;
         echo.foundAt = new Date();
-        if (echo.materials) {
-          if (!uni.materials || typeof uni.materials !== "object") uni.materials = {};
-          for (const [m, n] of Object.entries(echo.materials)) {
-            uni.materials[m] = (Number(uni.materials[m]) || 0) + (Number(n) || 0);
-          }
-          uni.markModified("materials");
-        }
         uni.markModified("echoes");
       }
 

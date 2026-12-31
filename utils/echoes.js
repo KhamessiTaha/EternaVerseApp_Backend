@@ -9,8 +9,8 @@
 // new cosmos that you can hunt down, scan, and be paid for.
 //
 //   ascendant - a species from your pantheon, still signalling
-//   remnant   - something you built, or what reached here of it; returns half
-//               the materials it cost, so building here seeds your next run
+//   remnant   - something you built, or what reached here of it: a memory,
+//               worth research
 //   elegy     - the last light of a universe that ended
 //
 // SNAPSHOTTED, not derived: a universe's echoes are fixed when it is created
@@ -62,13 +62,6 @@ const time = (d) => {
 };
 const str = (v, max = 80) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : null);
 
-/** Half of what an artifact cost, rounded up - what a remnant gives back. */
-function remnantMaterials(artifactKind) {
-  const cost = ARTIFACTS[artifactKind]?.cost;
-  if (!cost) return null;
-  return Object.fromEntries(Object.entries(cost).map(([m, n]) => [m, Math.ceil(n / 2)]));
-}
-
 /**
  * Every possible echo for a universe, from the account's records, excluding
  * anything that came from this universe itself (that isn't an echo, it's
@@ -110,7 +103,6 @@ function echoCandidates({ pantheon = [], works = [], fallen = [] } = {}, univers
         // echo can hold.
         note: str(w.note, 120),
       },
-      materials: remnantMaterials(w.kind),
     });
   }
 
@@ -244,6 +236,6 @@ function recordFallen(fallen, universe, endedAt = new Date()) {
 
 module.exports = {
   ECHO_KINDS, ECHO_KIND_IDS, MAX_ECHOES, MAX_FALLEN, LEAD_RADIUS, MIN_DIST, MAX_DIST,
-  remnantMaterials, echoCandidates, selectEchoes, placeEcho, buildEchoes,
+  echoCandidates, selectEchoes, placeEcho, buildEchoes,
   verifyEchoClaim, echoName, fallenEntry, recordFallen, echoId,
 };

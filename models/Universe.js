@@ -219,10 +219,14 @@ const LegacySchema = new Schema({
 }, { _id: false });
 
 const UniverseSchema = new Schema({
-  userId: { 
-    type: mongoose.Schema.Types.ObjectId, 
-    ref: "User", 
-    required: true 
+  // One universe per account (utils/oneWorld.js): running, or ended and
+  // waiting to be erased. The unique index is what makes two racing creates
+  // yield one universe; the local store enforces it too (mongooseLocal).
+  userId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User",
+    required: true,
+    unique: true
   },
   name: { type: String, required: true, trim: true, index: true },
   seed: { 
@@ -275,8 +279,7 @@ const UniverseSchema = new Schema({
   scriptedSiegeAt: { type: Date, default: null },
   // Harvested matter, per material id (utils/materials.js). Deliberately on
   // the UNIVERSE and not the account: materials are forged by THIS cosmos and
-  // die with it. What carries across universes is the pantheon and the
-  // artifacts you build - not a stockpile.
+  // die with it. Nothing here outlives the universe.
   materials: { type: Schema.Types.Mixed, default: () => ({}) },
   // The only things the player MAKES (utils/artifacts.js). Beacons, monuments
   // and seed vaults, placed at a position AND a cosmic scale. Copied to the

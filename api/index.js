@@ -52,6 +52,30 @@ if (!LOCAL_MODE) {
       res.status(500).json({ error: "Database connection failed" });
     }
   });
+
+  // One-time data migrations (utils/migrations.js), once per instance. A
+  // failure clears the memo so the next request tries again. The desktop runs
+  // them at start-up instead (local/server.js).
+  const { runMigrations } = require("../utils/migrations");
+  let migrated = null;
+  const ensureMigrated = () => {
+    if (!migrated) {
+      migrated = runMigrations({
+        Universe: require("../models/Universe"),
+        Migration: require("../models/Migration"),
+      }).catch((err) => { migrated = null; throw err; });
+    }
+    return migrated;
+  };
+  app.use(async (req, res, next) => {
+    try {
+      await ensureMigrated();
+      next();
+    } catch (err) {
+      console.error("Migration error:", err);
+      res.status(500).json({ error: "Database migration failed" });
+    }
+  });
 }
 
 app.get("/", (req, res) => {

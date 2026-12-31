@@ -32,6 +32,8 @@ function buildRunEntry(universe, user) {
   const c = universe?.chronicle;
   if (!c || !c.shareCode) return null;
   if (c.shareCodeReproducible === false) return null;
+  // Letting a universe go isn't a run: it never reaches the board.
+  if (c.endCondition === "given-up") return null;
 
   return {
     shareCode: c.shareCode,

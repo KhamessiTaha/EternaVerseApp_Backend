@@ -57,9 +57,14 @@ async function startLocalServer({ dataDir, host = "127.0.0.1", port = 0, accessK
   const User = require("../models/User");
   const Universe = require("../models/Universe");
   const Run = require("../models/Run");
+  const Migration = require("../models/Migration");
   const { useLocalStorage } = require("./mongooseLocal");
+  const { runMigrations } = require("../utils/migrations");
 
-  useLocalStorage(path.join(dataDir, "db"), [User, Universe, Run]);
+  useLocalStorage(path.join(dataDir, "db"), [User, Universe, Run, Migration]);
+  // One-time data migrations run before the first request is served. The
+  // local store has no index API: it enforces the schema's unique fields itself.
+  await runMigrations({ Universe, Migration, syncIndexes: false });
   const api = require("../api/index.js");
 
   const key = accessKey || crypto.randomBytes(32).toString("hex");

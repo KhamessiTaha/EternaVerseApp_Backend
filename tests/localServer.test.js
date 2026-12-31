@@ -27,6 +27,13 @@ async function call(method, route, { body, auth = true, key = true } = {}) {
   return { status: res.status, body: json, text };
 }
 
+// Erase a universe the only way one-world allows: let it go, then delete it.
+async function discard(id) {
+  await call("POST", `/api/universe/${id}/give-up`);
+  const res = await call("DELETE", `/api/universe/${id}`);
+  assert.equal(res.status, 200, res.text);
+}
+
 before(async () => {
   // The routes log every tick; keep test output readable.
   console.log = () => {};
@@ -119,8 +126,10 @@ test("a universe can be created, listed, simulated, surveyed and deleted - and i
   const user = await new LocalStore(path.join(dataDir, "db")).collection("users").findOne({});
   if (found.body.daily.tasks.some((t) => t.progress > 0)) assert.ok(user.daily?.rev >= 1);
 
-  const removed = await call("DELETE", `/api/universe/${id}`);
-  assert.equal(removed.status, 200, removed.text);
+  const running = await call("DELETE", `/api/universe/${id}`);
+  assert.equal(running.status, 409, "a running universe cannot be erased");
+  assert.equal(running.body.code, "running");
+  await discard(id);
   assert.equal(fs.readdirSync(path.join(dataDir, "db", "universes")).filter((f) => f.endsWith(".json")).length, 0);
 });
 
@@ -134,7 +143,7 @@ test("a past universe's work echoes into a new one, and pays once", async () => 
   const created = await call("POST", "/api/universe", { body: { name: "Afterward" } });
   assert.equal(created.status, 201, created.text);
   const id = created.body.universe._id;
-  const [echo] = created.body.universe.echoes;
+  const echo = created.body.universe.echoes.find((e) => e.kind === "remnant");
   assert.equal(echo.kind, "remnant");
   assert.equal(echo.source.note, "keep going");
 
@@ -142,15 +151,15 @@ test("a past universe's work echoes into a new one, and pays once", async () => 
   const found = await call("POST", `/api/universe/${id}/discoveries`, { body: claim });
   assert.equal(found.status, 200, found.text);
   assert.deepEqual(found.body.accepted, [echo.id]);
-  assert.ok(found.body.echoes[0].foundAt, "marked found on the universe");
-  assert.deepEqual(found.body.materials, { carbon: 5, oxygen: 4, uranium: 1 });
+  assert.ok(found.body.echoes.find((e) => e.id === echo.id).foundAt, "marked found on the universe");
+  assert.deepEqual(found.body.materials ?? {}, {}, "a remnant refunds nothing");
   assert.equal(found.body.research.points, echo.research);
 
   const again = await call("POST", `/api/universe/${id}/discoveries`, { body: claim });
   assert.deepEqual(again.body.duplicates, [echo.id]);
   assert.equal(again.body.research.points, echo.research, "no second payment");
 
-  await call("DELETE", `/api/universe/${id}`);
+  await discard(id);
 });
 
 test("travel is the clock: reported distance becomes steps, the anchor persists, and vessel-lost bumps the epoch", async () => {
@@ -201,7 +210,7 @@ test("travel is the clock: reported distance becomes steps, the anchor persists,
   assert.equal(junk.status, 200, junk.text);
   assert.equal(junk.body.steps, 0);
 
-  await call("DELETE", `/api/universe/${id}`);
+  await discard(id);
 });
 
 test("the dev rewind-visit route is gone, even for an admin", async () => {
@@ -216,7 +225,7 @@ test("the dev rewind-visit route is gone, even for an admin", async () => {
     assert.equal(still.status, 200, "admin can reach a dev route that still exists");
     const res = await call("POST", `/api/universe/${id}/dev/rewind-visit`);
     assert.equal(res.status, 404);
-    await call("DELETE", `/api/universe/${id}`);
+    await discard(id);
   } finally {
     await User.updateOne({ _id: profile.body._id }, { $set: { isAdmin: false } });
   }
@@ -251,7 +260,7 @@ test("POST seed-life seeds a civ that GET returns", async () => {
   assert.equal(civ.seeded.planetClass, "terran");
   assert.equal(civ.relationship, 0.6);
   assert.equal(loaded.body.universe.metrics.worldsSeeded, 1);
-  await call("DELETE", `/api/universe/${id}`);
+  await discard(id);
 });
 
 test("POST seed-life refuses the same world twice", async () => {
@@ -269,7 +278,7 @@ test("POST seed-life refuses the same world twice", async () => {
   assert.equal(again.status, 400);
   assert.equal(again.body.code, "seeded");
   assert.equal(again.body.error, "Life already took hold there");
-  await call("DELETE", `/api/universe/${id}`);
+  await discard(id);
 });
 
 test("POST seed-life refuses an ended universe", async () => {
@@ -281,9 +290,57 @@ test("POST seed-life refuses an ended universe", async () => {
   const res = await call("POST", `/api/universe/${id}/seed-life`, { body: seedBody(seed) });
   assert.equal(res.status, 400);
   assert.equal(res.body.error, "Universe already ended");
-  await call("DELETE", `/api/universe/${id}`);
+  await discard(id);
 });
 
+test("one universe per account: a second create is refused, running or ended", async () => {
+  const a = await call("POST", "/api/universe", { body: { name: "Only" } });
+  assert.equal(a.status, 201, a.text);
+  const b = await call("POST", "/api/universe", { body: { name: "Second" } });
+  assert.equal(b.status, 409);
+  assert.equal(b.body.code, "exists");
+  await call("POST", `/api/universe/${a.body.universe._id}/give-up`);
+  const c = await call("POST", "/api/universe", { body: { name: "Third" } });
+  assert.equal(c.status, 409, "an ended universe still counts until it is erased");
+  await discard(a.body.universe._id);
+});
+
+test("two creates at once make one universe", async () => {
+  const [x, y] = await Promise.all([
+    call("POST", "/api/universe", { body: { name: "Race A" } }),
+    call("POST", "/api/universe", { body: { name: "Race B" } }),
+  ]);
+  assert.deepEqual([x.status, y.status].sort(), [201, 409]);
+  const list = await call("GET", "/api/universe");
+  assert.equal(list.body.universes.length, 1);
+  await discard(list.body.universes[0]._id);
+});
+
+test("give up ends it, remembers it, keeps it off the board, and is idempotent", async () => {
+  const created = await call("POST", "/api/universe", { body: { name: "Let Go" } });
+  const id = created.body.universe._id;
+  const first = await call("POST", `/api/universe/${id}/give-up`);
+  assert.equal(first.status, 200, first.text);
+  assert.equal(first.body.universe.status, "ended");
+  assert.equal(first.body.universe.chronicle.endCondition, "given-up");
+  const again = await call("POST", `/api/universe/${id}/give-up`);
+  assert.equal(again.status, 200, again.text);
+  assert.equal(again.body.universe.status, "ended");
+  const cur = await call("GET", "/api/universe/current");
+  assert.equal(cur.status, 200, cur.text);
+  assert.equal(cur.body.universe.ended.endCondition, "given-up");
+  assert.equal(cur.body.fallen.filter((f) => String(f.universeId) === id).length, 1, "remembered once");
+  const board = await call("GET", `/api/universe/leaderboard/${created.body.universe.seed}`);
+  assert.equal(board.body.board.length, 0);
+  await discard(id);
+});
+
+test("current is null with no universe", async () => {
+  const cur = await call("GET", "/api/universe/current");
+  assert.equal(cur.status, 200, cur.text);
+  assert.equal(cur.body.universe, null);
+  assert.ok(Array.isArray(cur.body.fallen));
+});
 test("the token signing key persists in the data folder", () => {
   const secret = fs.readFileSync(path.join(dataDir, "secret.key"), "utf8");
   assert.match(secret, /^[0-9a-f]{96}$/);
