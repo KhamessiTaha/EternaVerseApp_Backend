@@ -6,9 +6,6 @@ const COSMO = require("./cosmologyConfig");
 const CHUNK_SIZE = 1000;
 const MAX_ANOMALIES_PER_UNIVERSE = 200; // Hard limit to prevent DB bloat
 
-// The grade ladder lives in utils/gradeTiers.js - one copy, shared with
-// minorAnomalies, mirroring the frontend's GRADE_TIERS.
-const { performanceMultiplier: getPerformanceMultiplier, RESOLVE_RP_PER_SEVERITY } = require("./gradeTiers");
 
 class AnomalyGenerator {
   constructor(universe, options = {}) {
@@ -146,6 +143,53 @@ class AnomalyGenerator {
         }),
         description: "Dark matter density spike",
         category: "gravitational"
+      },
+      {
+        id: "cosmicString",
+        probability: 0.0004,
+        condition: (cs, ageGyr) => cs.galaxyCount > 1e6 && ageGyr > 2,
+        effects: severity => ({
+          starFormationBurst: 3000 * severity,
+          stabilityImpact: -0.007 * severity,
+          structureDistortion: 0.004 * severity
+        }),
+        description: "Cosmic string lensing the sky",
+        category: "structural"
+      },
+      {
+        id: "quantumTunneling",
+        probability: 0.0003,
+        condition: () => true,
+        effects: severity => ({
+          stabilityImpact: -0.013 * severity,
+          quantumCoherence: -0.008 * severity
+        }),
+        description: "Vacuum tunneling event",
+        category: "quantum"
+      },
+      {
+        id: "pulsarGlitch",
+        probability: 0.0005,
+        condition: (cs) => cs.starCount > 1e9,
+        effects: severity => ({
+          stellarWindDisruption: 0.004 * severity,
+          stabilityImpact: -0.004 * severity,
+          habitabilityReduction: -80 * severity
+        }),
+        description: "Pulsar spin glitch",
+        category: "electromagnetic"
+      },
+      {
+        id: "strangelet",
+        probability: 0.0002,
+        condition: (cs, ageGyr) => ageGyr > 3,
+        effects: severity => ({
+          entropy: 4e6 * severity,
+          stabilityImpact: -0.016 * severity,
+          quantumCoherence: -0.012 * severity
+        }),
+        description: "Strange matter bloom",
+        category: "quantum"
       }
     ];
   }
@@ -258,6 +302,7 @@ class AnomalyGenerator {
       radius: 1000 * severity,
       description: def.description,
       decayRate: 0.001 * this._rand(),
+      origin: "flare",
     };
   }
 
@@ -327,6 +372,9 @@ class AnomalyGenerator {
 
     for (const a of anomalies) {
       if (a.resolved) continue;
+      // Surge tears live on a fixed clock (utils/surges.js): they neither
+      // grow nor spread.
+      if (a.origin === "surge") continue;
 
       a.stepsUnresolved = (a.stepsUnresolved || 0) + 1;
 
@@ -379,71 +427,11 @@ class AnomalyGenerator {
       description: parent.description,
       decayRate: 0,
       stepsUnresolved: 0,
+      origin: "flare",
     };
   }
 
-  // rewardMultiplier: ship-upgrade bonus (Containment Rig), computed by the
-  // route from the universe's persisted upgrade levels - never client input.
-  resolveAnomaly(anomalyId, accuracy, rewardMultiplier = 1) {
-    const anomaly = this.universe.anomalies.find(
-      a => a.id === anomalyId || a._id?.toString() === anomalyId
-    );
-
-    if (!anomaly || anomaly.resolved) {
-      return { success: false, reason: "Anomaly not found or already resolved" };
-    }
-
-    anomaly.resolved = true;
-    anomaly.resolvedAt = new Date();
-
-    const performanceMultiplier = getPerformanceMultiplier(accuracy);
-    const totalMultiplier = performanceMultiplier * rewardMultiplier;
-
-    const cs = this.universe.currentState;
-
-    const severityMultiplier = anomaly.severity;
-    const stabilityBoost = STAB.RESOLVE_REFILL_PER_SEVERITY * severityMultiplier * totalMultiplier;
-
-    // Clamp to the health-derived ceiling, not a flat 1.0. Persists because
-    // nothing recomputes the reservoir from scratch anymore.
-    const ceiling = cs.stabilityCeiling ?? 1;
-    cs.stabilityIndex = this._clamp(cs.stabilityIndex + stabilityBoost, 0, ceiling);
-
-    const entropyReduction = COSMO.ENTROPY_PER_RESOLVE * severityMultiplier * totalMultiplier;
-    cs.entropy = Math.max(0, cs.entropy - entropyReduction);
-
-    cs.energyBudget = this._clamp(cs.energyBudget + 0.002 * severityMultiplier * totalMultiplier, 0, 1);
-
-    // Research for containing a CRITICAL anomaly. This paid nothing at all
-    // until now - the headline containment act awarded zero of the game's main
-    // currency, while ambient minor anomalies paid 3/severity. Graded, so
-    // skill shows up in RP and not only in stability.
-    const reward = Math.max(1, Math.round(RESOLVE_RP_PER_SEVERITY * severityMultiplier * totalMultiplier));
-    if (!this.universe.research) this.universe.research = {};
-    this.universe.research.points = (this.universe.research.points || 0) + reward;
-    this.universe.research.totalEarned = (this.universe.research.totalEarned || 0) + reward;
-
-    this.universe.metrics.playerInterventions =
-      (this.universe.metrics.playerInterventions || 0) + 1;
-    this.universe.metrics.anomaliesResolved =
-      (this.universe.metrics.anomaliesResolved || 0) + 1;
-
-    const totalAnomalies = this.universe.anomalies.length;
-    const resolvedCount = this.universe.anomalies.filter(a => a.resolved).length;
-    this.universe.metrics.anomalyResolutionRate =
-      totalAnomalies > 0 ? resolvedCount / totalAnomalies : 0;
-
-    return {
-      success: true,
-      stabilityBoost,
-      entropyReduction,
-      reward,
-      performanceMultiplier,
-      rewardMultiplier,
-      accuracy: typeof accuracy === "number" ? Math.max(0, Math.min(100, accuracy)) : null,
-      anomaly
-    };
-  }
+  // Sealing lives in utils/resolveAnomaly.js - one path for every origin.
 
   getAnomalyStats() {
     const anomalies = this.universe.anomalies || [];

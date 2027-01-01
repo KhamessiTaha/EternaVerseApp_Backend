@@ -29,7 +29,8 @@ const { respondToPetition } = require("../utils/petitionSystem");
 const requireAdmin = require("../middleware/adminMiddleware");
 const { ensureMissions, claimMission } = require("../utils/missionSystem");
 const { awardAchievements } = require("../utils/achievements");
-const { applyMinorResolution } = require("../utils/minorAnomalies");
+const { resolveAnyAnomaly } = require("../utils/resolveAnomaly");
+const { createSurge, settleSurges } = require("../utils/surges");
 const { claimEventReward } = require("../utils/eventRewards");
 const { recordDailyProgress } = require("../utils/dailySurvey");
 const { newlyCompletedSets } = require("../utils/wonderSets");
@@ -60,6 +61,17 @@ async function findOwnedUniverse(req, res, { lean = false, select = null } = {})
   }
 
   return uni;
+}
+
+// Same check as middleware/adminMiddleware.js, for routes that only change
+// behaviour for admins instead of refusing everyone else.
+async function isAdminUser(req) {
+  try {
+    const user = await User.findById(req.user.id).select("isAdmin").lean();
+    return Boolean(user?.isAdmin);
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -728,7 +740,10 @@ router.delete("/:id", async (req, res) => {
   }
 });
 
-// Resolve anomaly with modular architecture
+// Seal any anomaly: field, First Light, flare or surge tear. One route, one
+// reward rule, verified server-side (utils/resolveAnomaly.js). Accuracy comes
+// from the minigame's grade and is clamped there; the containment multiplier
+// comes from the universe's persisted upgrades and doctrine, never the client.
 router.post("/:id/resolve-anomaly", async (req, res) => {
   try {
     const { anomalyId, accuracy } = req.body;
@@ -747,81 +762,121 @@ router.post("/:id/resolve-anomaly", async (req, res) => {
       });
     }
 
-    // Create anomaly generator to resolve
-    const AnomalyGen = new AnomalyGenerator(uni, { seed: uni.seed });
+    const now = Date.now();
+    settleSurges(uni, now);
 
-    // Resolve anomaly - accuracy (0-100, from the minigame's performance grade)
-    // scales the reward; resolveAnomaly() clamps/validates it internally.
-    // The Containment Rig upgrade adds a server-side reward bonus computed
-    // from the universe's persisted upgrade level, never from client input.
-    // The chosen doctrine (build identity) scales it further - a Warden is
-    // rewarded for containment, a Surveyor/Voidrunner is penalized.
     const containmentMultiplier =
       (1 + (uni.upgrades?.containment || 0) * CONTAINMENT_BONUS_PER_LEVEL) *
       doctrineModifiers(uni.doctrine).containment;
-    const result = AnomalyGen.resolveAnomaly(anomalyId, accuracy, containmentMultiplier);
+    const result = resolveAnyAnomaly(uni, { anomalyId, accuracy, multiplier: containmentMultiplier, now });
 
-    if (!result.success) {
-      return res.status(400).json({
-        ok: false,
-        error: result.reason
+    if (!result.ok) {
+      // Settling may have dropped expired tears; keep that even on a refusal.
+      uni.markModified("anomalies");
+      await uni.save();
+      return res.status(result.status).json({ ok: false, error: result.reason, duplicate: !!result.duplicate });
+    }
+
+    // Only awake anomalies make the chronicle; field seals are routine.
+    if (result.anomaly.awake) {
+      const precisionNote = result.accuracy !== null ? ` at ${result.accuracy.toFixed(0)}% precision` : "";
+      recordEvent(uni, {
+        type: "anomaly_resolved",
+        description: `Resolved ${result.anomaly.type} anomaly (severity ${result.anomaly.severity})${precisionNote}`,
+        effects: {
+          anomalyId,
+          category: result.anomaly.category,
+          severityResolved: result.anomaly.severity,
+          stabilityBoost: result.stabilityBoost,
+          entropyReduction: result.entropyReduction,
+          performanceMultiplier: result.performanceMultiplier,
+          accuracy: result.accuracy
+        }
       });
     }
 
-
-    // Record event
-    const precisionNote = result.accuracy !== null ? ` at ${result.accuracy.toFixed(0)}% precision` : "";
-    recordEvent(uni, {
-      type: "anomaly_resolved",
-      description: `Resolved ${result.anomaly.type} anomaly (severity ${result.anomaly.severity})${precisionNote}`,
-      effects: {
-        anomalyId,
-        category: result.anomaly.category,
-        severityResolved: result.anomaly.severity,
-        stabilityBoost: result.stabilityBoost,
-        entropyReduction: result.entropyReduction,
-        performanceMultiplier: result.performanceMultiplier,
-        accuracy: result.accuracy
-      }
-    });
-
     const daily = await countDaily(req, uni, [{ kind: "containment" }]);
 
-    // Mark arrays as modified
-    uni.markModified('anomalies');
-    uni.markModified('currentState');
-    uni.markModified('metrics');
-    uni.markModified('research');
-    uni.markModified('significantEvents');
-    
+    uni.markModified("anomalies");
+    uni.markModified("sealedField");
+    uni.markModified("currentState");
+    uni.markModified("metrics");
+    uni.markModified("research");
+    uni.markModified("significantEvents");
     uni.lastModified = new Date();
-    
     await uni.save();
 
-    // Get updated stats
+    const newAchievements = await awardAchievements(User, req.user.id, uni);
+
     const Physics = new PhysicsEngine(uni, { seed: uni.seed });
     const stats = Physics.getStatistics();
-    
-    console.log(`✅ Resolved anomaly ${anomalyId} | Stability: ${stats.stability} (+${(result.stabilityBoost * 100).toFixed(2)}%) | Performance: ${result.accuracy !== null ? result.accuracy.toFixed(0) + '%' : 'n/a'} (x${result.performanceMultiplier})`);
 
     return res.json({
       ok: true,
       anomalyId,
+      anomaly: result.anomaly,
       stabilityBoost: result.stabilityBoost,
       entropyReduction: result.entropyReduction,
       reward: result.reward,
       performanceMultiplier: result.performanceMultiplier,
       accuracy: result.accuracy,
+      newAchievements,
       universe: uni,
       stats,
       daily
     });
   } catch (err) {
     console.error("Resolve anomaly error:", err);
-    return res.status(500).json({ 
-      ok: false, 
-      error: err.message || "Failed to resolve anomaly" 
+    return res.status(500).json({
+      ok: false,
+      error: err.message || "Failed to resolve anomaly"
     });
+  }
+});
+
+// Open a surge: a ring of awake tears around the player (utils/surges.js).
+// One surge at a time, at least a minute apart. A Cascade Failure situation
+// ("cascade") skips the gap; so does the dev console, for admins only.
+router.post("/:id/surge", async (req, res) => {
+  try {
+    const uni = await findOwnedUniverse(req, res);
+    if (!uni) return;
+
+    if (uni.status === "ended") {
+      return res.status(400).json({ ok: false, error: "Universe already ended" });
+    }
+
+    const x = Number(req.body?.x);
+    const y = Number(req.body?.y);
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      return res.status(400).json({ ok: false, error: "x and y required" });
+    }
+    const count = req.body?.count === undefined ? undefined : Number(req.body.count);
+    const reason = req.body?.reason;
+    const bypassGap = reason === "cascade" || (reason === "dev" && (await isAdminUser(req)));
+
+    const now = Date.now();
+    settleSurges(uni, now);
+    const result = createSurge(uni, {
+      x, y,
+      count: Number.isFinite(count) ? count : undefined,
+      now,
+      bypassGap,
+      idFactory: () => `${uni._id.toString()}_${Date.now()}_${Math.floor(Math.random() * 1e6)}`
+    });
+
+    uni.markModified("anomalies");
+    if (!result.ok) {
+      await uni.save();
+      return res.status(result.status).json({ ok: false, error: result.reason });
+    }
+
+    uni.lastModified = new Date();
+    await uni.save();
+    return res.json({ ok: true, surgeId: result.surgeId, tears: result.tears, universe: uni });
+  } catch (err) {
+    console.error("Surge error:", err);
+    return res.status(500).json({ ok: false, error: "Surge failed" });
   }
 });
 
@@ -949,54 +1004,6 @@ router.post("/:id/discoveries", async (req, res) => {
   } catch (err) {
     console.error("Discoveries error:", err);
     return res.status(500).json({ ok: false, error: "Failed to record discoveries" });
-  }
-});
-
-// Resolve a MINOR (chunk-seeded) anomaly. The client names the anomaly by
-// its deterministic id; the server validates the id shape, dedups against
-// persistent history, and computes the (modest) real rewards - including
-// metrics.anomaliesResolved, so minors count toward containment missions.
-router.post("/:id/resolve-minor", async (req, res) => {
-  try {
-    const uni = await findOwnedUniverse(req, res);
-    if (!uni) return;
-
-    if (uni.status === "ended") {
-      return res.status(400).json({ ok: false, error: "Universe already ended" });
-    }
-
-    const result = applyMinorResolution(uni, {
-      anomalyId: req.body.anomalyId,
-      severity: req.body.severity,
-      accuracy: req.body.accuracy
-    }, CONTAINMENT_BONUS_PER_LEVEL);
-
-    if (!result.ok) {
-      return res.status(400).json({ ok: false, error: result.reason, duplicate: !!result.duplicate });
-    }
-
-    const daily = await countDaily(req, uni, [{ kind: "containment" }]);
-
-    uni.markModified("currentState");
-    uni.markModified("research");
-    uni.markModified("metrics");
-    uni.markModified("resolvedMinorAnomalies");
-    uni.lastModified = new Date();
-    await uni.save();
-
-    const newAchievements = await awardAchievements(User, req.user.id, uni);
-
-    return res.json({
-      ok: true,
-      reward: result.reward,
-      stabilityBoost: result.stabilityBoost,
-      newAchievements,
-      universe: uni,
-      daily
-    });
-  } catch (err) {
-    console.error("Resolve minor anomaly error:", err);
-    return res.status(500).json({ ok: false, error: "Resolution failed" });
   }
 });
 

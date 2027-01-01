@@ -86,13 +86,12 @@ function buildChronicle(universe, endedAt = new Date()) {
     //   1. autoCleanup() drops resolved anomalies older than five minutes once
     //      the array hits 200, and the cleanup route prunes on a timer too. So
     //      the filter only ever counted the last few minutes of a whole run.
-    //   2. MINOR anomalies never enter universe.anomalies at all - they're
-    //      chunk-seeded client-side and tracked by id in
-    //      resolvedMinorAnomalies. They were never counted, at any point.
+    //   2. Field anomalies never enter universe.anomalies at all - they're
+    //      derived from the seed and tracked by id in sealedField.
     //
-    // metrics.anomaliesResolved is incremented by BOTH resolve paths
-    // (anomalyGenerator.resolveAnomaly and minorAnomalies.applyMinorResolution)
-    // and is monotonic, so it survives every cull.
+    // metrics.anomaliesResolved is incremented by the one resolve path
+    // (utils/resolveAnomaly.js) for every origin, and is monotonic, so it
+    // survives every cull.
     anomaliesResolved: universe.metrics?.anomaliesResolved || 0,
     interventions: universe.metrics?.playerInterventions || 0,
     researchEarned: universe.research?.totalEarned || 0,

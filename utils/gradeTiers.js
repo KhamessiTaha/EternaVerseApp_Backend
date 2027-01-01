@@ -7,7 +7,7 @@
 //
 // This file exists because there were THREE copies of this idea and they had
 // drifted: GRADE_TIERS on the client (S 1.3), PERFORMANCE_TIERS in
-// anomalyGenerator (S 1.3), and a simplified ladder inside minorAnomalies
+// anomalyGenerator (S 1.3), and a simplified ladder inside the old minor-anomaly lane
 // (S-equivalent 1.25, different thresholds entirely). Widening the skill
 // spread meant picking one of them, so now there is one.
 //
@@ -25,17 +25,6 @@ const TIERS = [
   { min: 0, grade: "F", multiplier: 0.2 },
 ];
 
-/**
- * Research points a CRITICAL anomaly resolution is worth, per severity point,
- * before the grade and containment multipliers.
- *
- * Resolving a critical anomaly used to award NO research at all - the game's
- * headline containment act paid nothing in its main currency, while the
- * ambient minor anomalies paid 3/severity. At 8, a severity-3 contained at
- * grade B is 24 RP and the same anomaly contained flawlessly is 62.
- */
-const RESOLVE_RP_PER_SEVERITY = 8;
-
 /** Tier for a 0-100 accuracy. Unreported accuracy is never punished. */
 function gradeFor(accuracy) {
   if (typeof accuracy !== "number" || Number.isNaN(accuracy)) {
@@ -50,4 +39,6 @@ function performanceMultiplier(accuracy) {
   return gradeFor(accuracy).multiplier;
 }
 
-module.exports = { TIERS, gradeFor, performanceMultiplier, RESOLVE_RP_PER_SEVERITY };
+// What a seal is worth (research per severity, refills) lives in
+// utils/anomalyRewards.js, which applies this ladder.
+module.exports = { TIERS, gradeFor, performanceMultiplier };

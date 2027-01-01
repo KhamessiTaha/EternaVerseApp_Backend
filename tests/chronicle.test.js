@@ -78,14 +78,13 @@ test("contained anomalies survive the pruning that deletes them", () => {
   assert.equal(buildChronicle(pruned).anomaliesResolved, 61);
 });
 
-test("minor anomalies count too - they never entered universe.anomalies", () => {
-  // Minors are chunk-seeded client-side and tracked by id in
-  // resolvedMinorAnomalies, so a filter over universe.anomalies never counted
-  // a single one of them, at any point in a run.
+test("field seals count too - they never enter universe.anomalies", () => {
+  // Field anomalies are derived from the seed and tracked by id in
+  // sealedField, so a filter over universe.anomalies would never count them.
   const u = makeUniverse();
   u.anomalies = [];
-  u.resolvedMinorAnomalies = ["0:0:1", "0:0:2", "1:-3:0"];
-  u.metrics.anomaliesResolved = 3; // both resolve paths increment this
+  u.sealedField = ["f:0:0:1", "f:0:0:2", "f:1:-3:0"];
+  u.metrics.anomaliesResolved = 3; // the one resolve path increments this
 
   assert.equal(buildChronicle(u).anomaliesResolved, 3);
 });

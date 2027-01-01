@@ -20,7 +20,15 @@ const AnomalySchema = new Schema({
   description: { type: String },
   decayRate: { type: Number, default: 0 },
   // Steps this anomaly has spent unresolved - drives escalation/spread
-  stepsUnresolved: { type: Number, default: 0, min: 0 }
+  stepsUnresolved: { type: Number, default: 0, min: 0 },
+  // Where it came from: "flare" (the simulation) or "surge" (utils/surges.js).
+  // Surge tears carry their surge, when they expire, when reserve tears
+  // reveal, and whether this one is still a hidden reserve tear.
+  origin: { type: String },
+  surgeId: { type: String },
+  expiresAt: { type: Date },
+  revealAt: { type: Date },
+  reserve: { type: Boolean, default: false }
 }, { _id: false });
 
 const DiscoverySchema = new Schema({
@@ -259,9 +267,12 @@ const UniverseSchema = new Schema({
   research: { type: ResearchSchema, default: () => ({}) },
   upgrades: { type: UpgradesSchema, default: () => ({}) },
   missions: { type: [MissionSchema], default: [] },
-  // Dedup history for MINOR (chunk-seeded) anomaly resolutions - ids are
-  // deterministic "chunkX:chunkY:index" strings; see utils/minorAnomalies.js
-  resolvedMinorAnomalies: { type: [String], default: [] },
+  // Sealed field anomalies (and First Light): derived from the seed, never
+  // stored, so this is their dedup history - "f:cx:cy:i" ids, FIFO-capped in
+  // utils/resolveAnomaly.js.
+  sealedField: { type: [String], default: [] },
+  // When the last surge opened (utils/surges.js enforces the gap).
+  lastSurgeAt: { type: Date, default: null },
   // Per-kind cooldown timestamps for live cosmic event rewards
   // (utils/eventRewards.js) - { supernova: ms, comet: ms, derelict: ms }
   eventRewards: { type: Schema.Types.Mixed, default: {} },

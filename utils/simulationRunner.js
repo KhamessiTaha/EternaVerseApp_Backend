@@ -17,6 +17,7 @@ const { recordEvent } = require("./eventLog");
 const { difficultyStability } = require("./stabilityConfig");
 const { buildChronicle } = require("./chronicle");
 const COSMO = require("./cosmologyConfig");
+const { settleSurges } = require("./surges");
 
 
 
@@ -118,6 +119,10 @@ function advanceUniverse(uni, now = new Date(), options = {}) {
   });
 
   const createdAnomalies = [];
+
+  // Drop expired surge tears and reveal or cancel reserve ones before the
+  // steps drain anything (utils/surges.js).
+  settleSurges(uni, Date.now());
 
   const stab = difficultyStability(uni.difficulty || "Intermediate");
   EndChecker.options.crisisWindow = stab.crisisWindow;

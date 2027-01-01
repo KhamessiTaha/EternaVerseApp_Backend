@@ -2,7 +2,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const {
-  TIERS, gradeFor, performanceMultiplier, RESOLVE_RP_PER_SEVERITY,
+  TIERS, gradeFor, performanceMultiplier,
 } = require("../utils/gradeTiers");
 
 test("a flawless run is worth ~2.6x an adequate one", () => {
@@ -57,14 +57,4 @@ test("an unreported accuracy is never punished", () => {
 test("accuracy is clamped, so a tampered 900% buys nothing extra", () => {
   assert.equal(performanceMultiplier(900), performanceMultiplier(100));
   assert.equal(performanceMultiplier(-50), performanceMultiplier(0));
-});
-
-test("containing a critical anomaly is worth real research", () => {
-  // It paid ZERO before - the headline containment act awarded none of the
-  // game's main currency.
-  assert.ok(RESOLVE_RP_PER_SEVERITY > 0);
-  const b = RESOLVE_RP_PER_SEVERITY * 3 * performanceMultiplier(75);
-  const s = RESOLVE_RP_PER_SEVERITY * 3 * performanceMultiplier(100);
-  assert.equal(Math.round(b), 24);
-  assert.equal(Math.round(s), 62);
 });

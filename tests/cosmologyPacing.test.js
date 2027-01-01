@@ -13,7 +13,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { advanceUniverse } = require("../utils/simulationRunner");
-const AnomalyGenerator = require("../utils/anomalyGenerator");
+const { resolveAnyAnomaly } = require("../utils/resolveAnomaly");
 const COSMO = require("../utils/cosmologyConfig");
 
 function makeUniverse(difficulty = "Intermediate") {
@@ -46,9 +46,8 @@ function makeUniverse(difficulty = "Intermediate") {
 function tendAnomalies(uni, keepBelow = 2) {
   const active = uni.anomalies.filter((a) => !a.resolved);
   if (active.length < keepBelow) return;
-  const gen = new AnomalyGenerator(uni, { seed: uni.seed });
   for (const anomaly of active.slice(0, active.length - keepBelow + 1)) {
-    gen.resolveAnomaly(anomaly.id, 85, 1); // a solid B-grade containment
+    resolveAnyAnomaly(uni, { anomalyId: anomaly.id, accuracy: 85, multiplier: 1 }); // a solid A-grade containment
   }
 }
 

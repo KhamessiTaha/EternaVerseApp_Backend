@@ -75,6 +75,7 @@ test("crisis counter arms online and clears on recovery", () => {
 });
 
 const AnomalyGenerator = require("../utils/anomalyGenerator");
+const { resolveAnyAnomaly } = require("../utils/resolveAnomaly");
 
 test("escalateAndSpread ages, escalates, and can spawn a neighbor", () => {
   const uni = makeUniverse({ anomalies: [{ id: "x", type: "quantumFluctuation", category: "quantum", severity: 4, resolved: false, location: { x: 100, y: 100 }, stepsUnresolved: cfg.ESCALATION_STEP_THRESHOLD - 1 }] });
@@ -84,11 +85,41 @@ test("escalateAndSpread ages, escalates, and can spawn a neighbor", () => {
   assert.equal(uni.anomalies[0].severity, 5, "crossing the threshold bumps severity");
 });
 
+test("reserve tears don't drain", () => {
+  const count = cfg.REGEN_ANOMALY_THRESHOLD + 1;
+  const anomalies = Array.from({ length: count }, () => anomaly(3));
+  const hidden = Array.from({ length: 4 }, () => ({ ...anomaly(3), reserve: true, origin: "surge" }));
+  const uni = makeUniverse({ currentState: { stabilityIndex: 0.7 }, anomalies: [...anomalies, ...hidden] });
+  const eng = new PhysicsEngine(uni, {});
+  eng._updateCeilingAndMetrics();
+  const before = uni.currentState.stabilityIndex;
+  eng.applyStabilityDynamics({});
+  const expectedDrain = count * 3 * cfg.STABILITY_DRAIN_PER_SEVERITY;
+  assert.ok(Math.abs((before - uni.currentState.stabilityIndex) - expectedDrain) < 1e-9);
+});
+
+test("surge tears don't escalate or spread", () => {
+  const tear = { id: "t", type: "quantumFluctuation", category: "quantum", severity: 5, resolved: false, origin: "surge", location: { x: 0, y: 0 }, stepsUnresolved: cfg.ESCALATION_STEP_THRESHOLD - 1 };
+  const uni = makeUniverse({ anomalies: [{ ...tear, severity: 4 }] });
+  const gen = new AnomalyGenerator(uni, { seed: "s", anomalyIdFactory: () => `n${Math.random()}` });
+  for (let i = 0; i < 200; i++) gen.escalateAndSpread();
+  assert.equal(uni.anomalies.length, 1, "no spread");
+  assert.equal(uni.anomalies[0].severity, 4, "no escalation");
+});
+
+test("the generator knows all twelve kinds and marks flares", () => {
+  const { KIND_IDS } = require("../utils/anomalyCatalog");
+  const uni = makeUniverse({});
+  const gen = new AnomalyGenerator(uni, { seed: "s", anomalyIdFactory: () => `n${Math.random()}` });
+  assert.deepEqual(gen.getAnomalyTypes().map((d) => d.id).sort(), [...KIND_IDS].sort());
+  const [a] = gen.forceSpawn(1);
+  assert.equal(a.origin, "flare");
+});
+
 test("resolve refill persists and clamps to the ceiling", () => {
   const uni = makeUniverse({ currentState: { stabilityIndex: 0.5, stabilityCeiling: 0.8 }, anomalies: [{ id: "r", type: "quantumFluctuation", category: "quantum", severity: 3, resolved: false, location: { x: 0, y: 0 } }] });
-  const gen = new AnomalyGenerator(uni, { seed: "s" });
-  const res = gen.resolveAnomaly("r", 100, 1);
-  assert.ok(res.success);
+  const res = resolveAnyAnomaly(uni, { anomalyId: "r", accuracy: 100, multiplier: 1 });
+  assert.ok(res.ok);
   const expected = Math.min(0.8, 0.5 + cfg.RESOLVE_REFILL_PER_SEVERITY * 3 * res.performanceMultiplier);
   assert.ok(Math.abs(uni.currentState.stabilityIndex - expected) < 1e-9);
   // A physics step must NOT wipe the refill:

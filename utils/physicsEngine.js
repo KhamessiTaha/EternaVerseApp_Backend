@@ -1037,7 +1037,9 @@ class PhysicsEngine {
 
     const prev = cs.stabilityIndex ?? 1;
     const ceiling = cs.stabilityCeiling ?? 1;
-    const active = this.universe.anomalies.filter(a => !a.resolved);
+    // Reserve surge tears are hidden until they reveal (utils/surges.js) and
+    // don't drain or block regen until then.
+    const active = this.universe.anomalies.filter(a => !a.resolved && !a.reserve);
 
     let drain = active.reduce(
       (sum, a) => sum + STAB.STABILITY_DRAIN_PER_SEVERITY * (a.severity || 1),
