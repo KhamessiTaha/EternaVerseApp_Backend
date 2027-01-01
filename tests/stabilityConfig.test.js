@@ -18,3 +18,13 @@ test("difficultyStability escalates harder tiers", () => {
   assert.ok(a.crisisWindow < b.crisisWindow);
   assert.deepEqual(cfg.difficultyStability("nonsense"), cfg.difficultyStability("Intermediate"));
 });
+
+// Tuned for travel-paced time with tests in the scratch balance harness:
+// a 15-step-late warden on Intermediate dips to ~0.4 (civilizations at risk)
+// without collapsing; Advanced's effective drain (0.003) is unchanged.
+test("drain is tuned for the travel clock", () => {
+  assert.equal(cfg.STABILITY_DRAIN_PER_SEVERITY, 0.002);
+  assert.equal(cfg.difficultyStability("Advanced").drainScale, 1.5);
+  assert.equal(cfg.difficultyStability("Intermediate").drainScale, 1.0);
+  assert.equal(cfg.difficultyStability("Beginner").drainScale, 0.5);
+});

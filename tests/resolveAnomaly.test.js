@@ -2,7 +2,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { resolveAnyAnomaly, SEALED_FIELD_CAP, FIRST_LIGHT_ID } = require("../utils/resolveAnomaly");
-const { RP_BY_SEVERITY } = require("../utils/anomalyRewards");
+const { RP_BY_SEVERITY, anomalyReward } = require("../utils/anomalyRewards");
+const Universe = require("../models/Universe");
 
 const NOW = 5_000_000;
 
@@ -76,6 +77,18 @@ test("a stored flare pays awake", () => {
   assert.equal(seal(u, "fl").status, 409);
 });
 
+// Waiting must not pay: an anomaly left to escalate drains more while it
+// waits and is harder to seal, but pays and refills on its spawn severity.
+test("an escalated anomaly pays and refills on the severity it spawned with", () => {
+  const u = universe([{ id: "esc", type: "cosmicVoid", category: "structural", severity: 5, baseSeverity: 2, resolved: false, origin: "flare" }]);
+  const r = seal(u, "esc");
+  const atSpawn = anomalyReward({ severity: 2, awake: true, accuracy: 75 });
+  assert.equal(r.ok, true);
+  assert.equal(r.reward, atSpawn.reward);
+  assert.ok(Math.abs(r.stabilityBoost - atSpawn.stabilityBoost) < 1e-12);
+  assert.equal(r.anomaly.severity, 5, "it reports the severity you fought");
+});
+
 test("a stored anomaly with no origin reads as a flare", () => {
   const u = universe([{ id: "old", type: "cosmicVoid", severity: 1, resolved: false }]);
   assert.equal(seal(u, "old").anomaly.origin, "flare");
@@ -111,4 +124,9 @@ test("sealedField is capped at 4000", () => {
 test("the containment multiplier scales the reward", () => {
   const r = seal(universe(), FIELD.id, { multiplier: 2 });
   assert.equal(r.reward, RP_BY_SEVERITY[FIELD.severity - 1] * 2);
+});
+
+test("the anomaly schema keeps the base severity through a save", () => {
+  const doc = new Universe({ anomalies: [{ id: "a", type: "cosmicVoid", severity: 5, baseSeverity: 2 }] });
+  assert.equal(doc.anomalies[0].baseSeverity, 2);
 });

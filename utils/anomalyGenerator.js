@@ -379,6 +379,9 @@ class AnomalyGenerator {
       a.stepsUnresolved = (a.stepsUnresolved || 0) + 1;
 
       if (a.stepsUnresolved % STAB.ESCALATION_STEP_THRESHOLD === 0 && a.severity < 5) {
+        // What it spawned as: a seal pays on this (utils/resolveAnomaly.js),
+        // so waiting drains more and earns nothing extra.
+        if (a.baseSeverity == null) a.baseSeverity = a.severity;
         a.severity += 1;
         recordEvent(this.universe, {
           type: "anomaly_escalated",

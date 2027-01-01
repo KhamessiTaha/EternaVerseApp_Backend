@@ -57,7 +57,10 @@ function resolveAnyAnomaly(universe, { anomalyId, accuracy, multiplier = 1, now 
 
   const awake = Boolean(target.stored);
   const a = target.stored || target.dormant;
-  const result = anomalyReward({ severity: a.severity, awake, accuracy, multiplier });
+  // An escalated anomaly pays and refills on the severity it spawned with:
+  // left alone it drained more and got harder to seal, and waiting must not
+  // be worth more than going.
+  const result = anomalyReward({ severity: a.baseSeverity ?? a.severity, awake, accuracy, multiplier });
 
   if (awake) {
     a.resolved = true;

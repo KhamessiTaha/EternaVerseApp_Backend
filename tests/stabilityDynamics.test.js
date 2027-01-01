@@ -85,6 +85,21 @@ test("escalateAndSpread ages, escalates, and can spawn a neighbor", () => {
   assert.equal(uni.anomalies[0].severity, 5, "crossing the threshold bumps severity");
 });
 
+test("escalation remembers the severity an anomaly spawned with, once", () => {
+  const uni = makeUniverse({ anomalies: [{ id: "x", type: "quantumFluctuation", category: "quantum", severity: 2, resolved: false, location: { x: 100, y: 100 }, stepsUnresolved: 0 }] });
+  const gen = new AnomalyGenerator(uni, { seed: "s", anomalyIdFactory: () => `n${Math.random()}` });
+  for (let i = 0; i < cfg.ESCALATION_STEP_THRESHOLD * 2; i++) gen.escalateAndSpread();
+  assert.equal(uni.anomalies[0].severity, 4);
+  assert.equal(uni.anomalies[0].baseSeverity, 2);
+});
+
+test("an anomaly that never escalated carries no base severity", () => {
+  const uni = makeUniverse({ anomalies: [{ id: "x", type: "quantumFluctuation", category: "quantum", severity: 3, resolved: false, location: { x: 100, y: 100 }, stepsUnresolved: 0 }] });
+  const gen = new AnomalyGenerator(uni, { seed: "s", anomalyIdFactory: () => `n${Math.random()}` });
+  gen.escalateAndSpread();
+  assert.equal(uni.anomalies[0].baseSeverity, undefined);
+});
+
 test("reserve tears don't drain", () => {
   const count = cfg.REGEN_ANOMALY_THRESHOLD + 1;
   const anomalies = Array.from({ length: count }, () => anomaly(3));

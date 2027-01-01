@@ -7,6 +7,8 @@ const AnomalySchema = new Schema({
   type: { type: String, required: true, index: true },
   category: { type: String, enum: ["gravitational", "cosmological", "stellar", "quantum", "structural", "electromagnetic"], index: true },
   severity: { type: Number, default: 1, min: 1, max: 5 },
+  // The severity it spawned with, set on its first escalation: seals pay on it.
+  baseSeverity: { type: Number, min: 1, max: 5 },
   timestamp: { type: Date, default: Date.now, index: true },
   resolved: { type: Boolean, default: false, index: true },
   resolvedAt: { type: Date, default: null },
